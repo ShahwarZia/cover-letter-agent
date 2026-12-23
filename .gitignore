@@ -1,0 +1,24 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv/
+
+# Coverage data
+.coverage
+
+# Windows download marks, made when files are copied in from Windows
+*:Zone.Identifier
+
+# Private data (real CVs, downloads) and secrets
+data/
+.env
+
+# Saved runs: they hold letters. SQLite also writes them to runs.db-wal, which
+# *.db would miss.
+*.db*
