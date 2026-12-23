@@ -31,6 +31,7 @@ Status: setup only. No part of the workflow is built yet.
 
 ## LangGraph
 - A step that calls `interrupt()` runs again from its top on resume. So no model call, file write or other side effect above `interrupt()` in the same step.
+- Resuming a run that is not paused raises no error: an unknown run starts from the top, and a finished run ignores the answer. Before a resume, check that `(await graph.aget_state(config)).interrupts` is not empty.
 
 ## Privacy
 - Never put a real CV, profile, letter or contact details into the repo.
