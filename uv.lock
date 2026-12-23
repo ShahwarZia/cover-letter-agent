@@ -3,8 +3,8 @@ revision = 5
 requires-python = ">=3.14"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
-    "python_full_version < '3.15' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
+    "python_full_version < '3.15' and platform_python_implementation != 'PyPy'",
     "python_full_version < '3.15' and platform_python_implementation == 'PyPy'",
 ]
 
@@ -292,6 +292,7 @@ dependencies = [
     { name = "jobsuche-client" },
     { name = "langgraph" },
     { name = "langgraph-checkpoint-sqlite" },
+    { name = "pydantic" },
 ]
 
 [package.dev-dependencies]
@@ -308,6 +309,7 @@ requires-dist = [
     { name = "jobsuche-client", git = "https://github.com/ShahwarZia/jobsuche-client?tag=v0.1.0" },
     { name = "langgraph", specifier = ">=1.3,<2" },
     { name = "langgraph-checkpoint-sqlite", specifier = ">=3.2,<4" },
+    { name = "pydantic", specifier = ">=2.12,<3" },
 ]
 
 [package.metadata.requires-dev]
