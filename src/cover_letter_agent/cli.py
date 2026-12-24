@@ -7,8 +7,8 @@ prints a letter again. A review ends in one of three ways: ``approve RUN`` expor
 the letter, ``edit RUN FILE`` replaces it with your own text, and ``send-back RUN
 COMMENT`` asks for a new draft. After the last two you review the letter again.
 All three use your profile and your ``me.toml`` as they are now.
-If a step fails, ``retry RUN`` goes on at that step. ``discard RUN`` deletes a
-run for good.
+If a step fails, ``retry RUN`` goes on at that step, or you decide on the last
+letter instead. ``discard RUN`` deletes a run for good.
 
 The result goes to stdout: the letter, the list, or the path of the exported
 file. Everything else goes to stderr, so ``cover-letter show RUN > letter.txt``
@@ -53,8 +53,8 @@ from cover_letter_agent.workflow.runs import (
     DataFolderError,
     Letter,
     LetterRuns,
+    NoDecisionError,
     NothingToRetryError,
-    NotWaitingError,
     StepError,
     UnknownRunError,
     open_runs,
@@ -88,8 +88,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         DataFolderError,
         JobError,
         MeError,
+        NoDecisionError,
         NothingToRetryError,
-        NotWaitingError,
         ProfileError,
     ) as exc:
         _error(str(exc))

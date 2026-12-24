@@ -46,6 +46,15 @@ class Letter:
     problems: tuple[str, ...]
     path: str  # of the exported file, empty before
     changed: tuple[str, ...] = ()  # "profile", "me": changed at the last decision
+    failed_step: str = ""  # "draft", "check" or "export", only if status is "failed"
+
+    @property
+    def takes_decision(self) -> bool:
+        """After a failed step the last text is still saved, if there was one.
+
+        Not for an unfinished run: it may still run in another window.
+        """
+        return self.status == "waiting" or (self.status == "failed" and self.text != "")
 
 
 class UnknownRunError(Exception):
@@ -53,11 +62,15 @@ class UnknownRunError(Exception):
         super().__init__(f"there is no run {run_id!r}")
 
 
-class NotWaitingError(Exception):
+class NoDecisionError(Exception):
+    """The run can't take a decision. The message says what it takes instead."""
+
     def __init__(self, letter: Letter) -> None:
-        super().__init__(
-            f"run {letter.run_id!r} is {letter.status}, not waiting for a decision"
-        )
+        reason = {
+            "failed": "has no letter yet, retry or discard it",
+            "unfinished": "is unfinished, retry or discard it",
+        }.get(letter.status, f"is {letter.status}, not waiting for a decision")
+        super().__init__(f"run {letter.run_id!r} {reason}")
 
 
 class NothingToRetryError(Exception):
@@ -110,14 +123,15 @@ class LetterRuns:
         # right after it, that is all there is.
         state = new_state(run_id) | cast(LetterState, snapshot.values)
         inputs = state["inputs"]
+        # Never show the saved error itself: after a bug its text can quote
+        # values from me.toml.
+        failed_steps = [task.name for task in snapshot.tasks if task.error is not None]
         status: Status
         if snapshot.interrupts:
             status = "waiting"
         elif state["path"]:
             status = "exported"
-        elif any(task.error is not None for task in snapshot.tasks):
-            # Never show the saved error itself: after a bug its text can quote
-            # values from me.toml.
+        elif failed_steps:
             status = "failed"
         else:
             status = "unfinished"
@@ -130,24 +144,29 @@ class LetterRuns:
             problems=tuple(state["problems"]),
             path=state["path"],
             changed=tuple(state["changed"]),
+            failed_step=failed_steps[0] if status == "failed" else "",
         )
 
     async def decide(self, run_id: str, decision: Decision) -> Letter:
-        """Raises ``UnknownRunError``, ``NotWaitingError`` or ``StepError``.
+        """Raises ``UnknownRunError``, ``NoDecisionError`` or ``StepError``.
 
         The check has to come first, because LangGraph raises no error here: it
         starts an unknown run from the top and ignores the answer to a finished
         one.
 
         The run goes on with fresh inputs. If ``refresh`` raises an error, it
-        passes through, nothing is saved and the run still waits.
+        passes through, and nothing is saved: the run is as it was.
+
+        A failed run goes back to the review first, with its last letter.
         """
         letter = await self.get(run_id)
-        if letter.status != "waiting":
-            raise NotWaitingError(letter)
+        if not letter.takes_decision:
+            raise NoDecisionError(letter)
         snapshot = await self._graph.aget_state(_config(run_id))
         inputs = self._refresh(Inputs.model_validate(snapshot.values["inputs"]))
         answer = Answer(**decision.model_dump(), inputs=inputs)
+        if letter.status == "failed":
+            await self._back_to_review(run_id)
         return await self._run(run_id, Command(resume=answer.model_dump(mode="json")))
 
     async def retry(self, run_id: str) -> Letter:
@@ -195,6 +214,17 @@ class LetterRuns:
         ]
         letters = [await self.get(run_id) for run_id in dict.fromkeys(saved_ids)]
         return [letter for letter in letters if letter.status != "exported"]
+
+    async def _back_to_review(self, run_id: str) -> None:
+        """Lets a failed run wait at its review again, with the last letter.
+
+        ``as_node="draft"`` tells LangGraph to go on as if the draft had just
+        finished. Not "check": if that step failed, it would be skipped, and the
+        letter would reach the review without a check.
+        """
+        with tracing_context(enabled=False):
+            await self._graph.aupdate_state(_config(run_id), None, as_node="draft")
+        await self._run(run_id, None)
 
     async def _run(
         self, run_id: str, value: LetterState | Command[str] | None

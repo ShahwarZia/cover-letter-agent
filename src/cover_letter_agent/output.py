@@ -20,22 +20,43 @@ def format_status(letter: Letter) -> str:
         lines.append(f"job: {letter.job.title}, {letter.job.employer}")
     if letter.changed:
         lines.append(format_changed(letter))
+    if letter.status == "failed":
+        lines.append(_what_failed(letter))
     if letter.status == "waiting":
         problems = [f"problem: {problem}" for problem in letter.problems]
         lines += problems or ["problems: none"]
-        lines += [
-            "next:",
-            f"  cover-letter approve {letter.run_id}",
-            f"  cover-letter edit {letter.run_id} FILE",
-            f'  cover-letter send-back {letter.run_id} "COMMENT"',
-        ]
-    elif letter.status != "exported":
-        lines += [
-            "next:",
-            f"  cover-letter retry {letter.run_id}",
-            f"  cover-letter discard {letter.run_id}",
-        ]
+    if letter.status != "exported":
+        lines += ["next:", *_next_commands(letter)]
     return "\n".join(lines)
+
+
+def _what_failed(letter: Letter) -> str:
+    if not letter.text:
+        return "the letter wasn't written"
+    saved = f"version {letter.version} is"
+    # No "review": if that step raises an error, the run still waits.
+    return {
+        "draft": f"the new letter wasn't written, {saved} still saved",
+        "check": f"the letter wasn't checked, {saved} saved",
+        "export": f"the letter wasn't exported, {saved} still saved",
+    }[letter.failed_step]
+
+
+def _next_commands(letter: Letter) -> list[str]:
+    """All that the run takes now. For a waiting run only the decisions."""
+    run_id = letter.run_id
+    commands = []
+    if letter.status != "waiting":
+        commands.append(f"  cover-letter retry {run_id}")
+    if letter.takes_decision:
+        commands += [
+            f"  cover-letter approve {run_id}",
+            f"  cover-letter edit {run_id} FILE",
+            f'  cover-letter send-back {run_id} "COMMENT"',
+        ]
+    if letter.status != "waiting":
+        commands.append(f"  cover-letter discard {run_id}")
+    return commands
 
 
 def format_changed(letter: Letter) -> str:

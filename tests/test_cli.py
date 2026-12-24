@@ -324,7 +324,11 @@ def test_a_failed_export_gives_1_and_retry_exports_the_letter(
     letters_folder().write_text("a file where the folder should be")
     status = (
         f"\nrun {run_id}, version 1: failed\njob: {JOB}\n"
-        f"next:\n  cover-letter retry {run_id}\n  cover-letter discard {run_id}\n"
+        "the letter wasn't exported, version 1 is still saved\n"
+        f"next:\n  cover-letter retry {run_id}\n  cover-letter approve {run_id}\n"
+        f"  cover-letter edit {run_id} FILE\n"
+        f'  cover-letter send-back {run_id} "COMMENT"\n'
+        f"  cover-letter discard {run_id}\n"
     )
 
     assert main(["approve", run_id]) == 1
@@ -359,11 +363,32 @@ def test_a_failed_draft_is_listed_and_can_be_retried(
     listed = capsys.readouterr().out
     run_id = listed.split()[0]
     assert listed == f"{run_id}  failed      version 0  problems: 0  {JOB}\n"
+    assert err.endswith(
+        f"\nrun {run_id}, version 0: failed\njob: {JOB}\nthe letter wasn't written\n"
+        f"next:\n  cover-letter retry {run_id}\n  cover-letter discard {run_id}\n"
+    )
+
+    assert main(["approve", run_id]) == 1
+    _assert_one_error_line(capsys, "has no letter yet, retry or discard it")
 
     assert main(["retry", run_id]) == 0
     out, err = capsys.readouterr()
     assert SAMPLE.job.title in out
     assert _next_commands(run_id) in err
+
+
+def test_after_a_failed_send_back_the_last_letter_can_be_approved(
+    run_id: str, letter: str, monkeypatch: pytest.MonkeyPatch, capsys: Capsys
+) -> None:
+    _let_the_writer_raise(monkeypatch, WriterError("the model answered with HTTP 503"))
+    assert main(["send-back", run_id, "Bitte kürzer."]) == 1
+    out, err = capsys.readouterr()
+    assert out == ""  # not the last letter, it isn't what I asked for
+    assert "the new letter wasn't written, version 1 is still saved" in err
+
+    assert main(["approve", run_id]) == 0
+    exported = letters_folder() / f"{run_id}.txt"
+    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, letter)
 
 
 def test_a_bug_in_the_writer_keeps_its_traceback(

@@ -18,8 +18,8 @@ from cover_letter_agent.inputs.me import MeError
 from cover_letter_agent.workflow.runs import (
     Letter,
     LetterRuns,
+    NoDecisionError,
     NothingToRetryError,
-    NotWaitingError,
     Refresh,
     StepError,
     UnknownRunError,
@@ -258,7 +258,7 @@ async def test_a_second_approval_is_refused(db: Path, letters: Path) -> None:
     async with _open_runs(db, letters, FakeWriter()) as runs:
         letter = await runs.start(SAMPLE)
         exported = await runs.decide(letter.run_id, APPROVE)
-        with pytest.raises(NotWaitingError, match="is exported, not waiting"):
+        with pytest.raises(NoDecisionError, match="is exported, not waiting"):
             await runs.decide(letter.run_id, APPROVE)
         assert await runs.get(letter.run_id) == exported
 
@@ -270,6 +270,8 @@ async def test_a_failed_first_draft_can_be_retried(db: Path, letters: Path) -> N
         failed = e.value.letter
         assert (failed.status, failed.version, failed.text) == ("failed", 0, "")
         assert failed.job == SAMPLE.job
+        with pytest.raises(NoDecisionError, match="no letter yet, retry or discard it"):
+            await runs.decide(failed.run_id, APPROVE)
         # A retry can fail too, and the run can still be retried.
         with pytest.raises(StepError):
             await runs.retry(failed.run_id)
@@ -288,9 +290,8 @@ async def test_a_retry_after_a_failed_send_back_keeps_the_comment(
     async with _open_runs(db, letters, FailingWriter()) as runs:
         with pytest.raises(StepError) as caught:
             await runs.decide(letter.run_id, SEND_BACK)
-        assert caught.value.letter == replace(letter, status="failed")
-        with pytest.raises(NotWaitingError, match="is failed, not waiting"):
-            await runs.decide(letter.run_id, APPROVE)
+        failed = replace(letter, status="failed", failed_step="draft")
+        assert caught.value.letter == failed
 
     writer = RecordingWriter()
     async with _open_runs(db, letters, writer) as runs:
@@ -308,7 +309,8 @@ async def test_a_failed_export_needs_no_new_draft_and_no_new_approval(
         letters.write_text("a file where the folder should be")
         with pytest.raises(StepError, match="File exists") as caught:
             await runs.decide(letter.run_id, APPROVE)
-        assert caught.value.letter == replace(letter, status="failed")
+        failed = replace(letter, status="failed", failed_step="export")
+        assert caught.value.letter == failed
 
     letters.unlink()
     # The broken writer shows that the retry asks for no draft.
@@ -318,6 +320,91 @@ async def test_a_failed_export_needs_no_new_draft_and_no_new_approval(
     assert Path(exported.path).read_text(encoding="utf-8") == with_contact(
         SAMPLE.me.contact, letter.text
     )
+
+
+@pytest.fixture
+async def sent_back(db: Path, letters: Path) -> Letter:
+    """The first letter of a run whose second draft failed."""
+    async with _open_runs(db, letters, FakeWriter()) as runs:
+        letter = await runs.start(SAMPLE)
+    async with _open_runs(db, letters, FailingWriter()) as runs:
+        with pytest.raises(StepError):
+            await runs.decide(letter.run_id, SEND_BACK)
+    return letter
+
+
+async def test_after_a_failed_send_back_the_last_letter_can_be_approved(
+    sent_back: Letter, db: Path, letters: Path
+) -> None:
+    # The broken writer shows that this asks for no draft.
+    async with _open_runs(db, letters, BrokenWriter(), _my_new_files) as runs:
+        exported = await runs.decide(sent_back.run_id, APPROVE)
+    assert (exported.status, exported.version) == ("exported", 1)
+    assert Path(exported.path).read_text(encoding="utf-8") == with_contact(
+        _my_new_files(SAMPLE).me.contact, sent_back.text
+    )
+
+
+async def test_after_a_failed_send_back_the_last_letter_can_be_edited(
+    sent_back: Letter, db: Path, letters: Path
+) -> None:
+    async with _open_runs(db, letters, BrokenWriter()) as runs:
+        edit = Decision(action="edit", text="Mein Text")
+        edited = await runs.decide(sent_back.run_id, edit)
+    assert edited == replace(sent_back, version=2, text="Mein Text")
+
+
+async def test_a_letter_can_be_sent_back_again_after_a_failed_send_back(
+    sent_back: Letter, db: Path, letters: Path
+) -> None:
+    again = Decision(action="send_back", text="Bitte länger.")
+    async with _open_runs(db, letters, FailingWriter()) as runs:
+        with pytest.raises(StepError) as caught:
+            await runs.decide(sent_back.run_id, again)
+        assert caught.value.letter.text == sent_back.text
+
+    writer = RecordingWriter()
+    async with _open_runs(db, letters, writer) as runs:
+        letter = await runs.decide(sent_back.run_id, again)
+    assert (letter.status, letter.version) == ("waiting", 2)
+    assert [request.comment for request in writer.requests] == ["Bitte länger."]
+
+
+async def test_if_a_file_cannot_be_used_a_failed_run_stays_failed(
+    sent_back: Letter, db: Path, letters: Path
+) -> None:
+    def broken(inputs: Inputs) -> Inputs:
+        raise MeError("me.toml: contact.phone: is empty")
+
+    async with _open_runs(db, letters, FakeWriter(), broken) as runs:
+        failed = await runs.get(sent_back.run_id)
+        with pytest.raises(MeError):
+            await runs.decide(sent_back.run_id, APPROVE)
+        assert await runs.get(sent_back.run_id) == failed
+
+
+async def test_a_letter_whose_check_failed_is_checked_before_a_decision(
+    db: Path, letters: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(text: str) -> list[str]:
+        raise RuntimeError("the check broke")
+
+    long_text = Decision(action="edit", text="Wort " * 401)
+    async with _open_runs(db, letters, FakeWriter()) as runs:
+        letter = await runs.start(SAMPLE)
+        with monkeypatch.context() as patch:
+            patch.setattr("cover_letter_agent.workflow.steps.find_problems", broken)
+            with pytest.raises(RuntimeError):
+                await runs.decide(letter.run_id, long_text)
+            failed = await runs.get(letter.run_id)
+            assert (failed.failed_step, failed.version) == ("check", 2)
+            # The check still fails, so there is no decision without it.
+            with pytest.raises(RuntimeError):
+                await runs.decide(letter.run_id, APPROVE)
+            assert await runs.get(letter.run_id) == failed
+        exported = await runs.decide(letter.run_id, APPROVE)
+    assert exported.status == "exported"
+    assert exported.problems == ("401 words, more than the limit of 400",)
 
 
 @pytest.mark.parametrize("bug", [RuntimeError("the writer broke"), TimeoutError()])
@@ -349,6 +436,8 @@ async def test_a_run_stopped_while_drafting_is_unfinished_and_can_be_retried(
     async with _open_runs(db, letters, FakeWriter()) as runs:
         [stopped] = await runs.pending()
         assert stopped.status == "unfinished"
+        with pytest.raises(NoDecisionError, match="unfinished, retry or discard it"):
+            await runs.decide(stopped.run_id, APPROVE)
         assert (await runs.retry(stopped.run_id)).status == "waiting"
 
 
