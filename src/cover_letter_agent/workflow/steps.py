@@ -4,9 +4,11 @@ from pathlib import Path
 
 from langgraph.types import interrupt
 
+from cover_letter_agent.export import with_contact
+from cover_letter_agent.inputs.load import Inputs
 from cover_letter_agent.workflow.checks import find_problems
 from cover_letter_agent.workflow.state import Decision, LetterState
-from cover_letter_agent.writer import Writer
+from cover_letter_agent.writer import LetterRequest, Writer
 
 
 class LetterSteps:
@@ -17,7 +19,16 @@ class LetterSteps:
         self._letters = letters
 
     async def draft(self, state: LetterState) -> LetterState:
-        text = await self._writer.write(state["comment"])
+        """Picks what the writer gets. The contact details stay here."""
+        inputs = Inputs.model_validate(state["inputs"])
+        request = LetterRequest(
+            job=inputs.job,
+            skills=inputs.profile.skills,
+            languages=inputs.profile.languages,
+            facts=inputs.me.facts,
+            comment=state["comment"],
+        )
+        text = await self._writer.write(request)
         return {"text": text, "version": state["version"] + 1}
 
     async def check(self, state: LetterState) -> LetterState:
@@ -38,9 +49,10 @@ class LetterSteps:
         return {"action": "send_back", "comment": decision.text}
 
     async def export(self, state: LetterState) -> LetterState:
+        contact = Inputs.model_validate(state["inputs"]).me.contact
         self._letters.mkdir(parents=True, exist_ok=True)
         path = self._letters / f"{state['run_id']}.txt"
-        path.write_text(state["text"], encoding="utf-8")
+        path.write_text(with_contact(contact, state["text"]), encoding="utf-8")
         return {"path": str(path)}
 
 

@@ -12,6 +12,8 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import Command
 from langsmith import tracing_context
 
+from cover_letter_agent.inputs.job import Job
+from cover_letter_agent.inputs.load import Inputs
 from cover_letter_agent.workflow.graph import LetterGraph, build_graph
 from cover_letter_agent.workflow.state import Decision, LetterState, new_state
 from cover_letter_agent.workflow.steps import LetterSteps
@@ -26,6 +28,7 @@ class Letter:
     """A saved run: the current text and where it stands."""
 
     run_id: str
+    job: Job | None  # None: the run was killed before its first step
     status: Status
     version: int
     text: str
@@ -52,10 +55,13 @@ class LetterRuns:
         self._graph = graph
         self._saver = saver
 
-    async def start(self) -> Letter:
-        """Drafts and checks a new letter, up to its first review."""
+    async def start(self, inputs: Inputs) -> Letter:
+        """Drafts and checks a new letter, up to its first review.
+
+        The run saves a copy of ``inputs``, and every later draft uses that copy.
+        """
         run_id = uuid4().hex[:12]
-        await self._run(run_id, new_state(run_id))
+        await self._run(run_id, new_state(run_id, inputs))
         return await self.get(run_id)
 
     async def get(self, run_id: str) -> Letter:
@@ -66,6 +72,7 @@ class LetterRuns:
         # The first save of a run holds no values yet. If the process is killed
         # right after it, that is all there is.
         state = new_state(run_id) | cast(LetterState, snapshot.values)
+        inputs = state["inputs"]
         status: Status
         if snapshot.interrupts:
             status = "waiting"
@@ -75,6 +82,7 @@ class LetterRuns:
             status = "unfinished"
         return Letter(
             run_id=run_id,
+            job=Job.model_validate(inputs["job"]) if inputs else None,
             status=status,
             version=state["version"],
             text=state["text"],

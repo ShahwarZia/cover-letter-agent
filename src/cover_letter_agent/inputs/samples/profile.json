@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "search_terms": [
+    "Softwareentwickler",
+    "Frontend Entwickler"
+  ],
+  "city": "Berlin",
+  "radius_km": 25,
+  "skills": [
+    "Vue 3",
+    "TypeScript",
+    "Node.js",
+    "PostgreSQL",
+    "Git"
+  ],
+  "roles": [
+    {
+      "title": "Softwareentwicklerin",
+      "start_year": 2022,
+      "end_year": 2025
+    }
+  ],
+  "education": [
+    "B.Sc. Informatik"
+  ],
+  "languages": [
+    {
+      "language": "Deutsch",
+      "level": "Muttersprache"
+    },
+    {
+      "language": "Englisch",
+      "level": "C1"
+    }
+  ]
+}

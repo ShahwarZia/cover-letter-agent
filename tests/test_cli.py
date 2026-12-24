@@ -1,22 +1,88 @@
+from collections.abc import Callable
 from importlib.metadata import entry_points
 from pathlib import Path
+from typing import Self
 
 import pytest
+from jobsuche_client import JobDetails, JobsucheError
 
 from cover_letter_agent.cli import main
-from cover_letter_agent.paths import data_folder, letters_folder, runs_db
-from cover_letter_agent.writer import LETTER
+from cover_letter_agent.export import with_contact
+from cover_letter_agent.inputs.load import SAMPLES, load_sample
+from cover_letter_agent.paths import (
+    data_folder,
+    letters_folder,
+    me_file,
+    profile_file,
+    runs_db,
+)
 
 type Capsys = pytest.CaptureFixture[str]
+
+SAMPLE = load_sample()
+CONTACT = SAMPLE.me.contact
+JOB = f"{SAMPLE.job.title}, {SAMPLE.job.employer}"
+REF = "10000-1234567890-S"
+
+
+class FakeClient:
+    """Knows one job ad, REF. Its title and employer differ from the sample's."""
+
+    def __init__(self, *, timeout: float, max_retries: int) -> None:
+        assert (timeout, max_retries) == (10.0, 1)
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        pass
+
+    async def details(self, reference_number: str) -> JobDetails:
+        if reference_number != REF:
+            raise JobsucheError(404, "https://rest.arbeitsagentur.de/jobdetails/MTAw")
+        return JobDetails.model_validate(
+            {
+                "referenznummer": REF,
+                "stellenangebotsTitel": "Backend-Entwickler (m/w/d)",
+                "firma": "Muster AG",
+                "stellenangebotsart": "ARBEIT",
+                "stellenangebotsBeschreibung": "Wir suchen Verstärkung.",
+            }
+        )
+
+
+@pytest.fixture(autouse=True)
+def client(monkeypatch: pytest.MonkeyPatch) -> None:
+    """For every test, so that none reaches the network."""
+    monkeypatch.setattr("cover_letter_agent.cli.JobsucheClient", FakeClient)
+
+
+@pytest.fixture
+def my_files() -> None:
+    """A profile and a me.toml that differ from the samples."""
+    for sample, file, old, new in [
+        ("profile.json", profile_file(), "Vue 3", "Svelte"),
+        ("me.toml", me_file(), "Mara", "Kim"),
+    ]:
+        text = (SAMPLES / sample).read_text(encoding="utf-8")
+        file.parent.mkdir()
+        file.write_text(text.replace(old, new), encoding="utf-8")
 
 
 @pytest.fixture
 def run_id(capsys: Capsys) -> str:
     """A new letter that waits for a decision."""
-    assert main(["draft"]) == 0
+    assert main(["draft", "--sample"]) == 0
     assert main(["list"]) == 0
     last_line = capsys.readouterr().out.splitlines()[-1]
     return last_line.split()[0]
+
+
+@pytest.fixture
+def letter(run_id: str, capsys: Capsys) -> str:
+    """The text of that letter."""
+    assert main(["show", run_id]) == 0
+    return capsys.readouterr().out.removesuffix("\n")
 
 
 def _next_commands(run_id: str) -> str:
@@ -43,42 +109,83 @@ def test_the_command_is_installed() -> None:
 
 
 def test_draft_prints_the_letter_and_what_comes_next(capsys: Capsys) -> None:
-    assert main(["draft"]) == 0
+    assert main(["draft", "--sample"]) == 0
     drafted = capsys.readouterr()
     assert main(["list"]) == 0
     listed = capsys.readouterr()
 
     run_id = listed.out.split()[0]
-    assert listed.out == f"{run_id}  version 1  problems: 0\n"
+    assert listed.out == f"{run_id}  version 1  problems: 0  {JOB}\n"
     assert listed.err == ""
-    assert drafted.out == f"{LETTER}\n"
+    assert SAMPLE.job.title in drafted.out
     assert drafted.err == (
         f"\nrun {run_id}, version 1: waiting for your decision\n"
-        f"problems: none\n{_next_commands(run_id)}"
+        f"job: {JOB}\nproblems: none\n{_next_commands(run_id)}"
     )
+    assert main(["show", run_id]) == 0
+    assert capsys.readouterr() == drafted
+
+
+@pytest.mark.usefixtures("my_files")
+def test_draft_takes_a_real_ad_and_my_files(capsys: Capsys) -> None:
+    assert main(["draft", f" {REF} "]) == 0
+    out, err = capsys.readouterr()
+    assert "Backend-Entwickler (m/w/d)" in out
+    assert "Svelte" in out
+    assert "\njob: Backend-Entwickler (m/w/d), Muster AG\n" in err
+
+    assert main(["list"]) == 0
+    run_id = capsys.readouterr().out.split()[0]
+    assert main(["approve", run_id]) == 0
+    exported = letters_folder() / f"{run_id}.txt"
+    assert exported.read_text(encoding="utf-8").startswith("Kim Beispiel\n")
+
+
+@pytest.mark.usefixtures("my_files")
+def test_a_wrong_ref_gives_1_and_saves_no_run(capsys: Capsys) -> None:
+    assert main(["draft", "10000-0"]) == 1
+    _assert_one_error_line(capsys, "there is no job ad '10000-0'")
+    assert not runs_db().exists()
+
+
+@pytest.mark.usefixtures("my_files")
+@pytest.mark.parametrize(
+    ("file", "problem"),
+    [
+        (profile_file, "no profile yet, save one with job-match-mcp first"),
+        (me_file, "No such file or directory"),
+    ],
+)
+def test_a_missing_file_gives_1_and_saves_no_run(
+    file: Callable[[], Path], problem: str, capsys: Capsys
+) -> None:
+    file().unlink()
+    assert main(["draft", REF]) == 1
+    _assert_one_error_line(capsys, f"{file()}: {problem}")
+    assert not runs_db().exists()
 
 
 def test_approve_exports_the_letter_and_prints_its_path(
-    run_id: str, capsys: Capsys
+    run_id: str, letter: str, capsys: Capsys
 ) -> None:
     exported = letters_folder() / f"{run_id}.txt"
     assert not letters_folder().exists()
 
     assert main(["approve", run_id]) == 0
     assert capsys.readouterr() == (f"{exported}\n", "")
-    assert exported.read_text(encoding="utf-8") == LETTER
+    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, letter)
 
     assert main(["show", run_id]) == 0
     out, err = capsys.readouterr()
-    assert out == f"{LETTER}\n"
-    assert err == f"\nrun {run_id}, version 1: exported to {exported}\n"
+    assert out == f"{letter}\n"
+    assert err == f"\nrun {run_id}, version 1: exported to {exported}\njob: {JOB}\n"
 
     assert main(["list"]) == 0
     assert capsys.readouterr() == ("", "no letter is waiting for a decision\n")
 
 
 def test_show_and_edit_do_not_change_the_letter(
-    run_id: str, tmp_path: Path, capsys: Capsys
+    run_id: str, letter: str, tmp_path: Path, capsys: Capsys
 ) -> None:
     """``cover-letter show RUN > letter.txt``, then ``edit`` with the same file."""
     file = tmp_path / "letter.txt"
@@ -86,25 +193,26 @@ def test_show_and_edit_do_not_change_the_letter(
     file.write_text(capsys.readouterr().out, encoding="utf-8")
 
     assert main(["edit", run_id, str(file)]) == 0
-    assert capsys.readouterr().out == f"{LETTER}\n"
+    assert capsys.readouterr().out == f"{letter}\n"
     assert main(["approve", run_id]) == 0
     exported = letters_folder() / f"{run_id}.txt"
-    assert exported.read_text(encoding="utf-8") == LETTER
+    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, letter)
 
 
 def test_edit_takes_a_file_from_a_windows_editor(
     run_id: str, tmp_path: Path, capsys: Capsys
 ) -> None:
     file = tmp_path / "letter.txt"
-    file.write_bytes(b"\xef\xbb\xbf" + "Schöne Grüße\r\nMara\r\n".encode())
+    file.write_bytes(b"\xef\xbb\xbf" + "Guten Tag,\r\nschöne Grüße\r\n".encode())
 
     assert main(["edit", run_id, str(file)]) == 0
-    assert capsys.readouterr().out == "Schöne Grüße\nMara\n"
+    assert capsys.readouterr().out == "Guten Tag,\nschöne Grüße\n"
     assert not letters_folder().exists()
 
     assert main(["approve", run_id]) == 0
     exported = letters_folder() / f"{run_id}.txt"
-    assert exported.read_bytes() == "Schöne Grüße\nMara".encode()
+    text = with_contact(CONTACT, "Guten Tag,\nschöne Grüße")
+    assert exported.read_bytes() == text.encode()
 
 
 def test_edit_prints_the_problems_and_what_comes_next(
@@ -115,11 +223,11 @@ def test_edit_prints_the_problems_and_what_comes_next(
 
     assert main(["edit", run_id, str(file)]) == 0
     assert capsys.readouterr().err == (
-        f"\nrun {run_id}, version 2: waiting for your decision\n"
+        f"\nrun {run_id}, version 2: waiting for your decision\njob: {JOB}\n"
         f"problem: 401 words, more than the limit of 400\n{_next_commands(run_id)}"
     )
     assert main(["list"]) == 0
-    assert capsys.readouterr().out == f"{run_id}  version 2  problems: 1\n"
+    assert capsys.readouterr().out == f"{run_id}  version 2  problems: 1  {JOB}\n"
 
 
 def test_send_back_prints_the_new_draft(run_id: str, capsys: Capsys) -> None:
@@ -135,7 +243,7 @@ def test_send_back_prints_the_new_draft(run_id: str, capsys: Capsys) -> None:
 )
 def test_an_unknown_run_gives_1(arguments: list[str], capsys: Capsys) -> None:
     assert main(arguments) == 1
-    _assert_one_error_line(capsys, "there is no run 'nope'")
+    _assert_one_error_line(capsys, "there is no run 'nope', see 'cover-letter list'")
 
 
 def test_a_second_approval_gives_1(run_id: str, capsys: Capsys) -> None:
@@ -146,7 +254,7 @@ def test_a_second_approval_gives_1(run_id: str, capsys: Capsys) -> None:
 
 
 def test_a_failed_export_gives_1_and_keeps_the_letter(
-    run_id: str, capsys: Capsys
+    run_id: str, letter: str, capsys: Capsys
 ) -> None:
     letters_folder().write_text("a file where the folder should be")
 
@@ -155,7 +263,7 @@ def test_a_failed_export_gives_1_and_keeps_the_letter(
 
     assert main(["show", run_id]) == 0
     out, err = capsys.readouterr()
-    assert out == f"{LETTER}\n"
+    assert out == f"{letter}\n"
     assert "unfinished" in err
 
 
@@ -191,6 +299,10 @@ def test_an_unusable_file_gives_2_before_the_database_is_opened(
     [
         ([], "COMMAND"),
         (["publish"], "invalid choice: 'publish'"),
+        (["draft"], "one of the arguments REF --sample is required"),
+        (["draft", REF, "--sample"], "not allowed with argument"),
+        (["draft", ""], "REF must not be empty"),
+        (["draft", " "], "REF must not be empty"),
         (["approve"], "RUN"),
         (["send-back", "nope", " "], "COMMENT must not be empty"),
     ],

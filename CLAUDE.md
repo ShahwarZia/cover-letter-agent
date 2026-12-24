@@ -2,7 +2,7 @@
 
 A LangGraph workflow that drafts a cover letter for a BA job ad from my own facts, checks the draft in code, pauses for my review, and exports the letter only after I approve. A FastAPI layer follows in this repo; the Nuxt frontend is a separate repo.
 
-Status: the workflow runs from draft to export on the command line, but a fake writer returns a fixed letter. Not built yet: the real writer (model, ad, my facts), a retry for runs with a failed step, and the FastAPI layer.
+Status: the workflow runs from draft to export on the command line, with a real job ad, my profile and my facts. But a fake writer returns a test letter that only shows that the inputs arrived. Not built yet: the real writer (a model), the check of the letter against my profile, the export as DOCX, a retry for runs with a failed step, and the FastAPI layer.
 
 ## Commands
 - `uv sync`: install the project and the dev tools
@@ -10,8 +10,17 @@ Status: the workflow runs from draft to export on the command line, but a fake w
 - `uv run ruff format`: format (CI runs it with `--check`)
 - `uv run mypy src tests`: type check
 - `uv run pytest -q --cov=cover_letter_agent --cov-branch --cov-fail-under=100`: tests with the coverage gate
-- `uv run cover-letter draft | list | show RUN | approve RUN | edit RUN FILE | send-back RUN COMMENT`: the app. The result (letter, list or path) goes to stdout, everything else to stderr. Exit codes: 0 success, 1 the run can't take the command or the data folder can't be used, 2 usage error.
-- Before you try `cover-letter`, set `XDG_DATA_HOME` to a temporary folder. By default it uses `~/.local/share/cover-letter-agent`, which holds my real letters.
+- `uv run cover-letter draft REF | draft --sample | list | show RUN | approve RUN | edit RUN FILE | send-back RUN COMMENT`: the app. The result (letter, list or path) goes to stdout, everything else to stderr. Exit codes: 0 success, 1 the job ad, my profile or my `me.toml` can't be used, the run can't take the command or the data folder can't be used, 2 usage error.
+- `draft REF` takes a real ad from the BA, my profile and my `me.toml`. `draft --sample` takes the fictional samples: no network, none of my files.
+- Before you try `cover-letter`, set `XDG_DATA_HOME` to a temporary folder. By default it uses `~/.local/share/cover-letter-agent`, which holds my real letters and my `me.toml`, and `~/.local/share/job-match-mcp`, which holds my real profile. Set it in every shell call: Claude Code's shell forgets exported variables between two calls.
+- `draft --sample` works in an empty folder. To try `draft REF` without my files, copy the samples into the temporary folder:
+  ```sh
+  export XDG_DATA_HOME=$(mktemp -d)
+  mkdir "$XDG_DATA_HOME/cover-letter-agent" "$XDG_DATA_HOME/job-match-mcp"
+  cp src/cover_letter_agent/inputs/samples/me.toml "$XDG_DATA_HOME/cover-letter-agent/"
+  cp src/cover_letter_agent/inputs/samples/profile.json "$XDG_DATA_HOME/job-match-mcp/"
+  uv run cover-letter draft REF
+  ```
 
 ## Workflow rules
 - Propose a plan before editing files. Wait for my approval.
@@ -37,32 +46,42 @@ Status: the workflow runs from draft to export on the command line, but a fake w
 - Resuming a run that is not paused raises no error: an unknown run starts from the top, and a finished run ignores the answer. Before a resume, check that `(await graph.aget_state(config)).interrupts` is not empty. `LetterRuns.decide()` does this, so resume only through it.
 - `interrupt(value, response_schema=Decision)` validates the answer and returns a `Decision`. An invalid answer raises `pydantic.ValidationError`, nothing is saved, and the run still waits.
 - The file with the saved runs holds plain values only: no objects in `LetterState`, and resume with `Command(resume=decision.model_dump())`.
+- A waiting run outlives the code that saved it. So a new field in `Job`, `Contact`, `Me` or `Inputs` needs a default, and no field is renamed or removed. Otherwise (tested) a change in `Job` makes `cover-letter list` fail for all runs. A change in the other three doesn't show in `list`, but `approve` and `send-back` fail and leave the run unfinished.
 - In `src/`, call `ainvoke` only inside `tracing_context(enabled=False)`: if tracing is ever on, LangGraph would send the letter to LangSmith. So far only `LetterRuns._run()` calls it.
 - `saver.alist(None)` yields the saves of all runs, the newest first, and holds the saver's lock until it is done. Collect the run IDs first and read the runs afterwards, or the program hangs.
 - The first save of a run holds no values yet. Whether a run exists shows in `snapshot.created_at`, not in `snapshot.values`.
 - Write steps as methods with a parameter named `state`. mypy strict rejects a step typed as `Callable[[LetterState], ...]` in `add_node`.
 
 ## Privacy
+- Who gets what: the writer gets the job ad, my skills and languages, my facts and my comment. The export gets the approved text and my contact details. So no model ever sees my contact details or the rest of my profile (city, roles, education, search terms).
+- `LetterRequest` is all that a writer gets. `tests/test_runs.py` compares it as a whole, so a new field fails there until the test names it too.
 - Never put a real CV, profile, letter or contact details into the repo.
-- Never open my real profile, facts file, contact details or saved runs.
-- Tests use fictional data only.
-- Never turn on LangSmith tracing (`LANGSMITH_TRACING`, `LANGCHAIN_TRACING_V2`): it would send every run, letters included, to LangSmith.
-- Saved runs are SQLite files that hold letters. `.gitignore` keeps them out of git with `*.db*`, which also covers `runs.db-wal` and `runs.db-shm`.
+- Never open my real profile, my `me.toml` (contact details and facts), my letters or my saved runs.
+- Tests and samples use fictional data only.
+- An error never holds a value from `me.toml` or the BA's URL. Raise it with `from None`, or a traceback shows them.
+- Never turn on LangSmith tracing (`LANGSMITH_TRACING`, `LANGCHAIN_TRACING_V2`): it would send every run to LangSmith, with the letter, my facts and my contact details.
+- Saved runs are SQLite files. They hold the letters and a copy of all inputs: the job ad, my whole profile, my facts and my contact details. `.gitignore` keeps them out of git with `*.db*`, which also covers `runs.db-wal` and `runs.db-shm`.
 
 ## Layout
 `src/cover_letter_agent/`, one job per file:
-- `writer.py`: the `Writer` protocol and `FakeWriter`
-- `workflow/state.py`: `LetterState` (what a run saves) and `Decision` (the answer to a review)
+- `inputs/job.py`: `Job`, `JobError` and `load_job`, which loads, cleans and cuts the job ad
+- `inputs/me.py`: `Contact`, `Me`, `MeError` and `load_me`, which reads and checks `me.toml`
+- `inputs/load.py`: `Inputs` (job, profile, me), `load_inputs` and `load_sample`
+- `inputs/samples/`: `job.json`, `profile.json` and `me.toml`, a fictional ad and person. The ad asks for Kubernetes, which the person lacks on purpose.
+- `writer.py`: `LetterRequest`, the `Writer` protocol and `FakeWriter`
+- `export.py`: `with_contact(contact, text)`, the text of the exported file
+- `workflow/state.py`: `LetterState` (what a run saves, with its own copy of the inputs) and `Decision` (the answer to a review)
 - `workflow/checks.py`: `find_problems(text)`. The review shows the problems, they don't block.
 - `workflow/steps.py`: `LetterSteps` with the four steps, and `after_review`
 - `workflow/graph.py`: `build_graph`, only the order of the steps
 - `workflow/runs.py`: `open_runs` and `LetterRuns` (`start`, `get`, `decide`, `waiting`), the only way to the saved runs
-- `paths.py`: the data folder with `runs.db` and `letters/`
+- `paths.py`: the data folder with `runs.db`, `letters/` and `me.toml`, and the `profile.json` of job-match-mcp
 - `output.py`: what the commands print
 - `cli.py`: the commands
 
 Everything else:
-- `tests/conftest.py`: the `anyio_backend` fixture (asyncio), and an autouse fixture that sets `XDG_DATA_HOME` to `tmp_path`, so no test touches my real letters
+- `tests/conftest.py`: the `anyio_backend` fixture (asyncio), and an autouse fixture that sets `XDG_DATA_HOME` to `tmp_path`, so no test touches my real files
+- `tests/test_cli.py`: the commands. A fake replaces `JobsucheClient` in every test, so none needs the network.
 - `tests/test_smoke.py`: the imports, and a LangGraph run that pauses and resumes from a saved file
 - `tests/test_graph.py`: the steps and their order. The other tests are named after the module they test.
 - `.github/workflows/ci.yml`: one job, `checks`, on every push and pull request

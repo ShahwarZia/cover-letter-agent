@@ -6,14 +6,18 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 from pydantic import ValidationError
 
+from cover_letter_agent.export import with_contact
+from cover_letter_agent.inputs.load import load_sample
 from cover_letter_agent.workflow.graph import LetterGraph, build_graph
 from cover_letter_agent.workflow.state import Decision, LetterState, new_state
 from cover_letter_agent.workflow.steps import LetterSteps
-from cover_letter_agent.writer import LETTER, FakeWriter
+from cover_letter_agent.writer import FakeWriter
 
 pytestmark = pytest.mark.anyio
 
 CONFIG: RunnableConfig = {"configurable": {"thread_id": "run-1"}}
+SAMPLE = load_sample()
+CONTACT = SAMPLE.me.contact
 
 
 @pytest.fixture
@@ -27,8 +31,11 @@ def graph(exported: Path) -> LetterGraph:
     return build_graph(LetterSteps(FakeWriter(), exported.parent), InMemorySaver())
 
 
-async def _start(graph: LetterGraph) -> None:
-    await graph.ainvoke(new_state("run-1"), CONFIG, version="v2")
+async def _start(graph: LetterGraph) -> str:
+    """The draft that waits for a decision."""
+    await graph.ainvoke(new_state("run-1", SAMPLE), CONFIG, version="v2")
+    [draft] = await _in_review(graph)
+    return draft
 
 
 async def _decide(graph: LetterGraph, decision: Decision) -> LetterState:
@@ -47,14 +54,13 @@ async def _in_review(graph: LetterGraph) -> list[str]:
 async def test_the_approved_text_is_exported(
     graph: LetterGraph, exported: Path
 ) -> None:
-    await _start(graph)
-    assert await _in_review(graph) == [LETTER]
+    draft = await _start(graph)
     assert not exported.parent.exists()
 
     state = await _decide(graph, Decision(action="approve"))
 
     assert await _in_review(graph) == []
-    assert exported.read_text(encoding="utf-8") == LETTER
+    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, draft)
     assert state["path"] == str(exported)
 
 
@@ -73,7 +79,7 @@ async def test_an_edit_is_checked_and_reviewed_again(
 
     # A problem doesn't block the approval.
     await _decide(graph, Decision(action="approve"))
-    assert exported.read_text(encoding="utf-8") == my_text
+    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, my_text)
 
 
 async def test_a_send_back_gives_a_new_draft_with_the_comment(
@@ -89,7 +95,7 @@ async def test_a_send_back_gives_a_new_draft_with_the_comment(
     assert not exported.parent.exists()
 
     await _decide(graph, Decision(action="approve"))
-    assert exported.read_text(encoding="utf-8") == draft
+    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, draft)
 
 
 @pytest.mark.parametrize(
@@ -103,13 +109,13 @@ async def test_a_send_back_gives_a_new_draft_with_the_comment(
 async def test_an_invalid_answer_exports_nothing(
     graph: LetterGraph, exported: Path, answer: dict[str, str]
 ) -> None:
-    await _start(graph)
+    draft = await _start(graph)
 
     with pytest.raises(ValidationError):
         await graph.ainvoke(Command(resume=answer), CONFIG, version="v2")
 
     assert not exported.parent.exists()
-    assert await _in_review(graph) == [LETTER]
+    assert await _in_review(graph) == [draft]
 
     # The run still takes a valid answer.
     await _decide(graph, Decision(action="approve"))
