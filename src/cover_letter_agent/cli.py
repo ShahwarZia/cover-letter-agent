@@ -6,6 +6,7 @@ instead. ``list`` shows the letters that are not exported yet and ``show RUN``
 prints a letter again. A review ends in one of three ways: ``approve RUN`` exports
 the letter, ``edit RUN FILE`` replaces it with your own text, and ``send-back RUN
 COMMENT`` asks for a new draft. After the last two you review the letter again.
+All three use your profile and your ``me.toml`` as they are now.
 If a step fails, ``retry RUN`` goes on at that step. ``discard RUN`` deletes a
 run for good.
 
@@ -39,9 +40,14 @@ from cover_letter_agent.arguments import (
     parse_args,
 )
 from cover_letter_agent.inputs.job import JobError
-from cover_letter_agent.inputs.load import load_inputs, load_sample
+from cover_letter_agent.inputs.load import (
+    Inputs,
+    load_inputs,
+    load_sample,
+    refresh_inputs,
+)
 from cover_letter_agent.inputs.me import MeError
-from cover_letter_agent.output import format_list, format_status
+from cover_letter_agent.output import format_changed, format_list, format_status
 from cover_letter_agent.paths import letters_folder, me_file, profile_file, runs_db
 from cover_letter_agent.workflow.runs import (
     DataFolderError,
@@ -124,13 +130,18 @@ async def _draft(ref: str | None) -> None:
 
 
 def _open_runs() -> AbstractAsyncContextManager[LetterRuns]:
-    return open_runs(runs_db(), letters_folder(), FakeWriter())
+    def refresh(inputs: Inputs) -> Inputs:
+        return refresh_inputs(inputs, profile_file(), me_file())
+
+    return open_runs(runs_db(), letters_folder(), FakeWriter(), refresh)
 
 
 def _print_result(letter: Letter) -> None:
     """The path after an export, otherwise the letter to review."""
     if letter.status == "exported":
-        print(letter.path)
+        print(letter.path, flush=True)
+        if letter.changed:
+            print(format_changed(letter), file=sys.stderr)
     else:
         _print_letter(letter)
 

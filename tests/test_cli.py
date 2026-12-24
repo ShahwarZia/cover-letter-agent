@@ -150,6 +150,53 @@ def test_draft_takes_a_real_ad_and_my_files(capsys: Capsys) -> None:
     assert exported.read_text(encoding="utf-8").startswith("Kim Beispiel\n")
 
 
+def _change(file: Path, old: str, new: str) -> None:
+    text = file.read_text(encoding="utf-8")
+    assert old in text
+    file.write_text(text.replace(old, new), encoding="utf-8")
+
+
+@pytest.mark.usefixtures("my_files")
+def test_decisions_use_my_files_as_they_are_now(capsys: Capsys) -> None:
+    assert main(["draft", REF]) == 0
+    assert main(["list"]) == 0
+    run_id = capsys.readouterr().out.splitlines()[-1].split()[0]
+
+    _change(profile_file(), "Svelte", "Angular")
+    _change(me_file(), "Von 2022 bis 2025", "Seit 2022")
+    assert main(["send-back", run_id, "Bitte kürzer."]) == 0
+    sent_back = capsys.readouterr()
+    assert "Angular" in sent_back.out
+    assert "Seit 2022" in sent_back.out
+    assert "\nchanged and loaded again: profile, me.toml\n" in sent_back.err
+    assert main(["show", run_id]) == 0
+    assert capsys.readouterr() == sent_back
+
+    _change(me_file(), "030 23125001", "")
+    assert main(["approve", run_id]) == 1
+    _assert_one_error_line(capsys, "contact.phone: is empty")
+
+    _change(me_file(), 'phone = ""', 'phone = "030 23125999"')
+    exported = letters_folder() / f"{run_id}.txt"
+    assert main(["approve", run_id]) == 0
+    assert capsys.readouterr() == (
+        f"{exported}\n",
+        "changed and loaded again: me.toml\n",
+    )
+    assert "030 23125999" in exported.read_text(encoding="utf-8")
+
+
+@pytest.mark.usefixtures("my_files")
+def test_a_sample_never_gets_my_files(run_id: str, capsys: Capsys) -> None:
+    assert main(["send-back", run_id, "Bitte kürzer."]) == 0
+    out, err = capsys.readouterr()
+    assert "Svelte" not in out
+    assert "changed" not in err
+    assert main(["approve", run_id]) == 0
+    exported = letters_folder() / f"{run_id}.txt"
+    assert exported.read_text(encoding="utf-8").startswith("Mara Beispiel\n")
+
+
 @pytest.mark.usefixtures("my_files")
 def test_a_wrong_ref_gives_1_and_saves_no_run(capsys: Capsys) -> None:
     assert main(["draft", "10000-0"]) == 1

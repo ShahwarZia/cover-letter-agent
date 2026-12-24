@@ -97,7 +97,9 @@ def parse_args(argv: Sequence[str] | None) -> Args:
         help="go on with a failed or unfinished run",
         description=(
             "Go on at the step that failed or was stopped. The steps before it "
-            "don't run again, and the run keeps your comment and your approval."
+            "don't run again, and the run keeps your comment and your approval. It "
+            "also keeps your profile and your me.toml as they were at the failed "
+            "command."
         ),
     )
     discard = commands.add_parser(

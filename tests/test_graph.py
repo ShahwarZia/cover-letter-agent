@@ -9,7 +9,12 @@ from pydantic import ValidationError
 from cover_letter_agent.export import with_contact
 from cover_letter_agent.inputs.load import load_sample
 from cover_letter_agent.workflow.graph import LetterGraph, build_graph
-from cover_letter_agent.workflow.state import Decision, LetterState, new_state
+from cover_letter_agent.workflow.state import (
+    Answer,
+    Decision,
+    LetterState,
+    new_state,
+)
 from cover_letter_agent.workflow.steps import LetterSteps
 from cover_letter_agent.writer import FakeWriter
 
@@ -39,8 +44,9 @@ async def _start(graph: LetterGraph) -> str:
 
 
 async def _decide(graph: LetterGraph, decision: Decision) -> LetterState:
+    answer = Answer(**decision.model_dump(), inputs=SAMPLE)
     result = await graph.ainvoke(
-        Command(resume=decision.model_dump()), CONFIG, version="v2"
+        Command(resume=answer.model_dump(mode="json")), CONFIG, version="v2"
     )
     return result.value
 
@@ -111,8 +117,11 @@ async def test_an_invalid_answer_exports_nothing(
 ) -> None:
     draft = await _start(graph)
 
+    inputs = SAMPLE.model_dump(mode="json")
     with pytest.raises(ValidationError):
-        await graph.ainvoke(Command(resume=answer), CONFIG, version="v2")
+        await graph.ainvoke(
+            Command(resume={**answer, "inputs": inputs}), CONFIG, version="v2"
+        )
 
     assert not exported.parent.exists()
     assert await _in_review(graph) == [draft]

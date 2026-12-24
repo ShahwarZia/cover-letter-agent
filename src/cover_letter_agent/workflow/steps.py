@@ -7,7 +7,7 @@ from langgraph.types import interrupt
 from cover_letter_agent.export import ExportError, with_contact
 from cover_letter_agent.inputs.load import Inputs
 from cover_letter_agent.workflow.checks import find_problems
-from cover_letter_agent.workflow.state import Decision, LetterState
+from cover_letter_agent.workflow.state import Answer, LetterState
 from cover_letter_agent.writer import LetterRequest, Writer
 
 
@@ -35,18 +35,23 @@ class LetterSteps:
         return {"problems": find_problems(state["text"])}
 
     async def review(self, state: LetterState) -> LetterState:
-        """Pauses the run until there is a decision.
+        """Pauses the run until there is a decision, and saves its new inputs.
 
         When the run resumes, this step runs again from its top. So nothing
         with a side effect may stand above ``interrupt()``.
         """
-        decision: Decision = interrupt(state["text"], response_schema=Decision)
-        if decision.action == "approve":
-            return {"action": "approve"}
-        if decision.action == "edit":
-            version = state["version"] + 1
-            return {"action": "edit", "text": decision.text, "version": version}
-        return {"action": "send_back", "comment": decision.text}
+        answer: Answer = interrupt(state["text"], response_schema=Answer)
+        update: LetterState = {
+            "action": answer.action,
+            "inputs": answer.inputs.model_dump(mode="json"),
+            "changed": _changed(Inputs.model_validate(state["inputs"]), answer.inputs),
+        }
+        if answer.action == "edit":
+            update["text"] = answer.text
+            update["version"] = state["version"] + 1
+        elif answer.action == "send_back":
+            update["comment"] = answer.text
+        return update
 
     async def export(self, state: LetterState) -> LetterState:
         """Raises ``ExportError``."""
@@ -58,6 +63,16 @@ class LetterSteps:
         except OSError as exc:
             raise ExportError(str(exc)) from exc
         return {"path": str(path)}
+
+
+def _changed(old: Inputs, new: Inputs) -> list[str]:
+    """Compares the values, so a new comment in ``me.toml`` is no change."""
+    changed = []
+    if new.profile != old.profile:
+        changed.append("profile")
+    if new.me != old.me:
+        changed.append("me")
+    return changed
 
 
 def after_review(state: LetterState) -> str:

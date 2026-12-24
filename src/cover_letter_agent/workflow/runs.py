@@ -1,6 +1,6 @@
 """Saved runs: start, show, decide on, retry or discard one, and list the open ones."""
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,13 +16,22 @@ from cover_letter_agent.export import ExportError
 from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.inputs.load import Inputs
 from cover_letter_agent.workflow.graph import LetterGraph, build_graph
-from cover_letter_agent.workflow.state import Decision, LetterState, new_state
+from cover_letter_agent.workflow.state import (
+    Answer,
+    Decision,
+    LetterState,
+    new_state,
+)
 from cover_letter_agent.workflow.steps import LetterSteps
 from cover_letter_agent.writer import Writer, WriterError
 
 # failed: a step ended with an error.
 # unfinished: no error, so the process was killed or still runs in another window.
 type Status = Literal["waiting", "exported", "failed", "unfinished"]
+
+# Takes the inputs of a run and returns them as they are now. A function, so that
+# this file doesn't need to know where your files are.
+type Refresh = Callable[[Inputs], Inputs]
 
 
 @dataclass(frozen=True)
@@ -36,6 +45,7 @@ class Letter:
     text: str
     problems: tuple[str, ...]
     path: str  # of the exported file, empty before
+    changed: tuple[str, ...] = ()  # "profile", "me": changed at the last decision
 
 
 class UnknownRunError(Exception):
@@ -75,14 +85,17 @@ class DataFolderError(Exception):
 class LetterRuns:
     """Get one from ``open_runs``."""
 
-    def __init__(self, graph: LetterGraph, saver: AsyncSqliteSaver) -> None:
+    def __init__(
+        self, graph: LetterGraph, saver: AsyncSqliteSaver, refresh: Refresh
+    ) -> None:
         self._graph = graph
         self._saver = saver
+        self._refresh = refresh
 
     async def start(self, inputs: Inputs) -> Letter:
         """Drafts and checks a new letter, up to its first review.
 
-        The run saves a copy of ``inputs``, and every later draft uses that copy.
+        The run saves a copy of ``inputs``. Each decision replaces it.
         Raises ``StepError``. The run is saved then too, so it can be retried.
         """
         run_id = uuid4().hex[:12]
@@ -116,6 +129,7 @@ class LetterRuns:
             text=state["text"],
             problems=tuple(state["problems"]),
             path=state["path"],
+            changed=tuple(state["changed"]),
         )
 
     async def decide(self, run_id: str, decision: Decision) -> Letter:
@@ -124,14 +138,22 @@ class LetterRuns:
         The check has to come first, because LangGraph raises no error here: it
         starts an unknown run from the top and ignores the answer to a finished
         one.
+
+        The run goes on with fresh inputs. If ``refresh`` raises an error, it
+        passes through, nothing is saved and the run still waits.
         """
         letter = await self.get(run_id)
         if letter.status != "waiting":
             raise NotWaitingError(letter)
-        return await self._run(run_id, Command(resume=decision.model_dump()))
+        snapshot = await self._graph.aget_state(_config(run_id))
+        inputs = self._refresh(Inputs.model_validate(snapshot.values["inputs"]))
+        answer = Answer(**decision.model_dump(), inputs=inputs)
+        return await self._run(run_id, Command(resume=answer.model_dump(mode="json")))
 
     async def retry(self, run_id: str) -> Letter:
         """Goes on at the step that failed or was stopped. Earlier steps don't rerun.
+
+        Uses the saved inputs: only a new decision refreshes them.
 
         Raises ``UnknownRunError``, ``NothingToRetryError`` or ``StepError``. The
         check has to come first, because LangGraph does nothing for the other
@@ -195,7 +217,7 @@ class LetterRuns:
 
 @asynccontextmanager
 async def open_runs(
-    db: Path, letters: Path, writer: Writer
+    db: Path, letters: Path, writer: Writer, refresh: Refresh
 ) -> AsyncGenerator[LetterRuns]:
     """Opens the file with the saved runs. A missing file is created.
 
@@ -206,7 +228,8 @@ async def open_runs(
     except OSError as exc:
         raise DataFolderError(str(exc)) from exc
     async with AsyncSqliteSaver.from_conn_string(str(db)) as saver:
-        yield LetterRuns(build_graph(LetterSteps(writer, letters), saver), saver)
+        graph = build_graph(LetterSteps(writer, letters), saver)
+        yield LetterRuns(graph, saver, refresh)
 
 
 def _config(run_id: str) -> RunnableConfig:

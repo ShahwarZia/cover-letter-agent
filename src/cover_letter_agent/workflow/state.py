@@ -14,7 +14,8 @@ class LetterState(TypedDict, total=False):
     """
 
     run_id: str
-    inputs: dict[str, object]  # the run's own copy of its Inputs, never changed
+    inputs: dict[str, object]  # the run's own copy, replaced at each decision
+    changed: list[str]  # the inputs that the last decision found changed
     version: int  # counts the texts: each draft and each edit adds 1
     text: str
     comment: str  # from the last send back
@@ -31,6 +32,7 @@ def new_state(run_id: str, inputs: Inputs | None = None) -> LetterState:
     return {
         "run_id": run_id,
         "inputs": {} if inputs is None else inputs.model_dump(mode="json"),
+        "changed": [],
         "version": 0,
         "text": "",
         "comment": "",
@@ -56,3 +58,15 @@ class Decision(BaseModel):
         if self.action != "approve" and not has_text:
             raise ValueError(f"{self.action} needs a text")
         return self
+
+
+class Answer(Decision):
+    """A decision, and the inputs that the run goes on with.
+
+    Both in one value, so that LangGraph saves both or none. The inputs could
+    also go in as ``Command(update=...)``. But if the process dies right after
+    that is saved, the next decision adds a second update, and then LangGraph
+    can't read the run any more.
+    """
+
+    inputs: Inputs

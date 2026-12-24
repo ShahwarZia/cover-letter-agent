@@ -18,6 +18,8 @@ def format_status(letter: Letter) -> str:
     lines = [f"run {letter.run_id}, version {letter.version}: {status}"]
     if letter.job is not None:
         lines.append(f"job: {letter.job.title}, {letter.job.employer}")
+    if letter.changed:
+        lines.append(format_changed(letter))
     if letter.status == "waiting":
         problems = [f"problem: {problem}" for problem in letter.problems]
         lines += problems or ["problems: none"]
@@ -34,6 +36,13 @@ def format_status(letter: Letter) -> str:
             f"  cover-letter discard {letter.run_id}",
         ]
     return "\n".join(lines)
+
+
+def format_changed(letter: Letter) -> str:
+    """The files that the last decision found changed."""
+    names = {"profile": "profile", "me": "me.toml"}
+    files = ", ".join(names[name] for name in letter.changed)
+    return f"changed and loaded again: {files}"
 
 
 def format_list(letters: Sequence[Letter]) -> str:
