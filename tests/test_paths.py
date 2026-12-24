@@ -2,22 +2,31 @@ from pathlib import Path
 
 import pytest
 
-from cover_letter_agent.paths import data_folder, letters_folder, runs_db
+from cover_letter_agent.paths import (
+    data_folder,
+    letters_folder,
+    me_file,
+    profile_file,
+    runs_db,
+)
 
 
-def test_the_data_folder_is_in_xdg_data_home(
+def test_the_files_are_in_xdg_data_home(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """With other names, the runs and letters saved so far would not be found."""
+    """With other names, the files saved so far would not be found."""
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     folder = tmp_path / "data" / "cover-letter-agent"
     assert data_folder() == folder
     assert runs_db() == folder / "runs.db"
     assert letters_folder() == folder / "letters"
+    assert me_file() == folder / "me.toml"
+    # job-match-mcp picks this name.
+    assert profile_file() == tmp_path / "data" / "job-match-mcp" / "profile.json"
 
 
 @pytest.mark.parametrize("value", [None, "", "data"])
-def test_without_an_absolute_xdg_data_home_it_is_in_the_home_folder(
+def test_without_an_absolute_xdg_data_home_they_are_in_the_home_folder(
     value: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -25,4 +34,6 @@ def test_without_an_absolute_xdg_data_home_it_is_in_the_home_folder(
         monkeypatch.delenv("XDG_DATA_HOME")
     else:
         monkeypatch.setenv("XDG_DATA_HOME", value)
-    assert data_folder() == tmp_path / ".local" / "share" / "cover-letter-agent"
+    share = tmp_path / ".local" / "share"
+    assert data_folder() == share / "cover-letter-agent"
+    assert profile_file() == share / "job-match-mcp" / "profile.json"

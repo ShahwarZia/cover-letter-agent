@@ -1,20 +1,12 @@
-"""Where the saved runs and the exported letters are."""
+"""Where the saved runs, the exported letters and your own files are."""
 
 import os
 from pathlib import Path
 
 
 def data_folder() -> Path:
-    """``$XDG_DATA_HOME/cover-letter-agent``, by default under ``~/.local/share``.
-
-    A relative ``$XDG_DATA_HOME`` is ignored, as the XDG spec says. It would put
-    letters into the current folder, perhaps a repo.
-    """
-    # Path("") is relative too, so this covers an unset and an empty variable.
-    base = Path(os.environ.get("XDG_DATA_HOME", ""))
-    if not base.is_absolute():
-        base = Path.home() / ".local" / "share"
-    return base / "cover-letter-agent"
+    """``$XDG_DATA_HOME/cover-letter-agent``, by default under ``~/.local/share``."""
+    return _data_home() / "cover-letter-agent"
 
 
 def runs_db() -> Path:
@@ -23,3 +15,23 @@ def runs_db() -> Path:
 
 def letters_folder() -> Path:
     return data_folder() / "letters"
+
+
+def me_file() -> Path:
+    """Your contact details and your facts."""
+    return data_folder() / "me.toml"
+
+
+def profile_file() -> Path:
+    """Your profile, saved by job-match-mcp in its own data folder."""
+    return _data_home() / "job-match-mcp" / "profile.json"
+
+
+def _data_home() -> Path:
+    """A relative ``$XDG_DATA_HOME`` is ignored, as the XDG spec says.
+
+    It would put letters into the current folder, perhaps a repo.
+    """
+    # Path("") is relative too, so this covers an unset and an empty variable.
+    home = Path(os.environ.get("XDG_DATA_HOME", ""))
+    return home if home.is_absolute() else Path.home() / ".local" / "share"
