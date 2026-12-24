@@ -6,26 +6,64 @@ from cover_letter_agent.workflow.runs import Letter
 
 
 def format_status(letter: Letter) -> str:
-    """Where the run stands. For a review also the problems and the next commands."""
+    """Where the run stands and the next commands. For a review also the problems."""
     if letter.status == "exported":
         status = f"exported to {letter.path}"
+    elif letter.status == "failed":
+        status = "failed"
     elif letter.status == "unfinished":
-        status = "unfinished, a step failed or is still running"
+        status = "unfinished, stopped or still running in another window"
     else:
         status = "waiting for your decision"
     lines = [f"run {letter.run_id}, version {letter.version}: {status}"]
     if letter.job is not None:
         lines.append(f"job: {letter.job.title}, {letter.job.employer}")
+    if letter.changed:
+        lines.append(format_changed(letter))
+    if letter.status == "failed":
+        lines.append(_what_failed(letter))
     if letter.status == "waiting":
         problems = [f"problem: {problem}" for problem in letter.problems]
         lines += problems or ["problems: none"]
-        lines += [
-            "next:",
-            f"  cover-letter approve {letter.run_id}",
-            f"  cover-letter edit {letter.run_id} FILE",
-            f'  cover-letter send-back {letter.run_id} "COMMENT"',
-        ]
+    if letter.status != "exported":
+        lines += ["next:", *_next_commands(letter)]
     return "\n".join(lines)
+
+
+def _what_failed(letter: Letter) -> str:
+    if not letter.text:
+        return "the letter wasn't written"
+    saved = f"version {letter.version} is"
+    # No "review": if that step raises an error, the run still waits.
+    return {
+        "draft": f"the new letter wasn't written, {saved} still saved",
+        "check": f"the letter wasn't checked, {saved} saved",
+        "export": f"the letter wasn't exported, {saved} still saved",
+    }[letter.failed_step]
+
+
+def _next_commands(letter: Letter) -> list[str]:
+    """All that the run takes now. For a waiting run only the decisions."""
+    run_id = letter.run_id
+    commands = []
+    if letter.status != "waiting":
+        commands.append(f"  cover-letter retry {run_id}")
+    if letter.takes_decision:
+        commands += [
+            f"  cover-letter approve {run_id}",
+            f"  cover-letter edit {run_id} FILE",
+            f'  cover-letter send-back {run_id} "COMMENT"',
+        ]
+    if letter.status != "waiting":
+        commands.append(f"  cover-letter discard {run_id}")
+    return commands
+
+
+def format_changed(letter: Letter) -> str:
+    """The files that the last decision found changed."""
+    names = {"profile": "profile", "me": "me.toml"}
+    files = ", ".join(names[name] for name in letter.changed)
+    return f"changed and loaded again: {files}"
 
 
 def format_list(letters: Sequence[Letter]) -> str:
@@ -36,6 +74,7 @@ def format_list(letters: Sequence[Letter]) -> str:
 def _list_line(letter: Letter) -> str:
     columns = [
         letter.run_id,
+        f"{letter.status:<10}",  # as wide as "unfinished"
         f"version {letter.version}",
         f"problems: {len(letter.problems)}",
     ]

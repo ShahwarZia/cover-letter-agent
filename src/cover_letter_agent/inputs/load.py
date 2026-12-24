@@ -1,4 +1,4 @@
-"""All inputs of a letter, loaded and checked before its run starts."""
+"""All inputs of a letter, loaded before its run starts and again at each decision."""
 
 from pathlib import Path
 
@@ -9,6 +9,10 @@ from cover_letter_agent.inputs.job import Job, JobSource, load_job
 from cover_letter_agent.inputs.me import Me, load_me
 
 SAMPLES = Path(__file__).parent / "samples"
+
+# The ref in job.json. Never change it: saved sample runs are recognised by it,
+# and one that isn't would get your real files.
+SAMPLE_REF = "10000-0000000000-S"
 
 
 class Inputs(BaseModel):
@@ -38,6 +42,19 @@ def load_sample() -> Inputs:
         job=Job.model_validate_json((SAMPLES / "job.json").read_bytes()),
         profile=load_profile(SAMPLES / "profile.json"),
         me=load_me(SAMPLES / "me.toml"),
+    )
+
+
+def refresh_inputs(inputs: Inputs, profile_file: Path, me_file: Path) -> Inputs:
+    """The same job ad, with the two files as they are now.
+
+    A sample stays as it is, so that the fictional ad never gets your real data.
+    Raises ``ProfileError`` or ``MeError``.
+    """
+    if inputs.job.ref == SAMPLE_REF:
+        return inputs
+    return Inputs(
+        job=inputs.job, profile=_load_profile(profile_file), me=load_me(me_file)
     )
 
 
