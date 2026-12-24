@@ -6,7 +6,8 @@ instead. ``list`` shows the letters that are not exported yet and ``show RUN``
 prints a letter again. A review ends in one of three ways: ``approve RUN`` exports
 the letter, ``edit RUN FILE`` replaces it with your own text, and ``send-back RUN
 COMMENT`` asks for a new draft. After the last two you review the letter again.
-If a step fails, ``retry RUN`` goes on at that step.
+If a step fails, ``retry RUN`` goes on at that step. ``discard RUN`` deletes a
+run for good.
 
 The result goes to stdout: the letter, the list, or the path of the exported
 file. Everything else goes to stderr, so ``cover-letter show RUN > letter.txt``
@@ -29,6 +30,7 @@ from jobsuche_client import JobsucheClient
 
 from cover_letter_agent.arguments import (
     Args,
+    DiscardArgs,
     DraftArgs,
     LetterFileError,
     ListArgs,
@@ -103,6 +105,9 @@ async def _run(args: Args) -> None:
             _print_letter(await runs.get(args.run_id))
         elif isinstance(args, RetryArgs):
             _print_result(await runs.retry(args.run_id))
+        elif isinstance(args, DiscardArgs):
+            await runs.discard(args.run_id)
+            print(f"run {args.run_id} is deleted", file=sys.stderr)
         else:
             _print_result(await runs.decide(args.run_id, args.decision))
 

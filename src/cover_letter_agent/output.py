@@ -28,7 +28,11 @@ def format_status(letter: Letter) -> str:
             f'  cover-letter send-back {letter.run_id} "COMMENT"',
         ]
     elif letter.status != "exported":
-        lines += ["next:", f"  cover-letter retry {letter.run_id}"]
+        lines += [
+            "next:",
+            f"  cover-letter retry {letter.run_id}",
+            f"  cover-letter discard {letter.run_id}",
+        ]
     return "\n".join(lines)
 
 

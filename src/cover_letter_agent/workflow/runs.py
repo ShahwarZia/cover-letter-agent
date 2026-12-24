@@ -1,4 +1,4 @@
-"""Saved runs: start one, look at it, decide on it, retry it, list the open ones."""
+"""Saved runs: start, show, decide on, retry or discard one, and list the open ones."""
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -143,6 +143,25 @@ class LetterRuns:
         # None: no new input, go on from the last save. Don't pass an update
         # here: LangGraph keeps it if the retry fails, and the next one breaks.
         return await self._run(run_id, None)
+
+    async def discard(self, run_id: str) -> None:
+        """Deletes a run for good, whatever its status. An exported file stays.
+
+        Raises ``UnknownRunError``. Asks the saver and not ``get()``, so that a
+        run that newer code can't read any more can still be deleted.
+
+        If another window is still working on the run, its next save brings the
+        run back.
+        """
+        if await self._saver.aget_tuple(_config(run_id)) is None:
+            raise UnknownRunError(run_id)
+        await self._saver.adelete_thread(run_id)
+        # A delete alone leaves the letter and the contact details readable in
+        # the file. VACUUM writes the file anew, without them. PRAGMA
+        # secure_delete is not enough: SQLite leaves old copies of rows that it
+        # moved. The lock, because VACUUM fails while another query runs.
+        async with self._saver.lock, self._saver.conn.execute("VACUUM"):
+            pass
 
     async def pending(self) -> list[Letter]:
         """The runs that are not exported yet, the last changed first."""

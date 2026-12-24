@@ -256,6 +256,7 @@ def test_send_back_prints_the_new_draft(run_id: str, capsys: Capsys) -> None:
         ["approve", "nope"],
         ["send-back", "nope", "Text"],
         ["retry", "nope"],
+        ["discard", "nope"],
     ],
 )
 def test_an_unknown_run_gives_1(arguments: list[str], capsys: Capsys) -> None:
@@ -276,7 +277,7 @@ def test_a_failed_export_gives_1_and_retry_exports_the_letter(
     letters_folder().write_text("a file where the folder should be")
     status = (
         f"\nrun {run_id}, version 1: failed\njob: {JOB}\n"
-        f"next:\n  cover-letter retry {run_id}\n"
+        f"next:\n  cover-letter retry {run_id}\n  cover-letter discard {run_id}\n"
     )
 
     assert main(["approve", run_id]) == 1
@@ -330,6 +331,13 @@ def test_a_bug_in_the_writer_keeps_its_traceback(
 def test_a_retry_of_a_waiting_run_gives_1(run_id: str, capsys: Capsys) -> None:
     assert main(["retry", run_id]) == 1
     _assert_one_error_line(capsys, run_id, "is waiting, there is nothing to retry")
+
+
+def test_discard_deletes_the_run(run_id: str, capsys: Capsys) -> None:
+    assert main(["discard", run_id]) == 0
+    assert capsys.readouterr() == ("", f"run {run_id} is deleted\n")
+    assert main(["list"]) == 0
+    assert capsys.readouterr() == ("", "no letter is left to export\n")
 
 
 def test_an_unusable_data_folder_gives_1(capsys: Capsys) -> None:

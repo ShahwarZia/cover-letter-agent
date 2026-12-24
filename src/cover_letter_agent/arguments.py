@@ -36,7 +36,12 @@ class RetryArgs:
     run_id: str
 
 
-type Args = DraftArgs | ListArgs | ShowArgs | DecideArgs | RetryArgs
+@dataclass(frozen=True)
+class DiscardArgs:
+    run_id: str
+
+
+type Args = DraftArgs | ListArgs | ShowArgs | DecideArgs | RetryArgs | DiscardArgs
 
 
 class LetterFileError(Exception):
@@ -95,7 +100,16 @@ def parse_args(argv: Sequence[str] | None) -> Args:
             "don't run again, and the run keeps your comment and your approval."
         ),
     )
-    for command in (show, approve, edit, send_back, retry):
+    discard = commands.add_parser(
+        "discard",
+        help="delete a run for good",
+        description=(
+            "Delete a run for good, with its letter and its copy of your data. An "
+            "exported file stays. If another window is still working on the run, "
+            "the run comes back: discard it again."
+        ),
+    )
+    for command in (show, approve, edit, send_back, retry, discard):
         command.add_argument(
             "run_id", metavar="RUN", help="ID of the run, see 'cover-letter list'"
         )
@@ -118,6 +132,8 @@ def parse_args(argv: Sequence[str] | None) -> Args:
         return ShowArgs(namespace.run_id)
     if namespace.command == "retry":
         return RetryArgs(namespace.run_id)
+    if namespace.command == "discard":
+        return DiscardArgs(namespace.run_id)
     if namespace.command == "approve":
         return DecideArgs(namespace.run_id, Decision(action="approve"))
     if namespace.command == "edit":

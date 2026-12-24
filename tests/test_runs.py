@@ -1,4 +1,6 @@
 import asyncio
+import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -7,8 +9,10 @@ from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langsmith import tracing_context
 from langsmith.utils import tracing_is_enabled
+from pydantic import ValidationError
 
 from cover_letter_agent.export import with_contact
+from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.inputs.load import load_sample
 from cover_letter_agent.workflow.runs import (
     Letter,
@@ -165,6 +169,8 @@ async def test_an_unknown_run_is_refused_and_not_started(
             await runs.decide("nope", APPROVE)
         with pytest.raises(UnknownRunError):
             await runs.retry("nope")
+        with pytest.raises(UnknownRunError):
+            await runs.discard("nope")
         assert await runs.pending() == []
 
 
@@ -300,6 +306,69 @@ async def test_a_run_killed_at_its_start_does_not_break_the_list(
         assert killed.job is None
         assert letter in await runs.pending()
         assert killed in await runs.pending()
+
+
+def _saved_bytes(db: Path) -> bytes:
+    """All that is in runs.db, runs.db-wal and runs.db-shm."""
+    return b"".join(file.read_bytes() for file in db.parent.glob("runs.db*"))
+
+
+async def test_a_discarded_run_leaves_nothing_in_the_database(
+    db: Path, letters: Path
+) -> None:
+    async with open_runs(db, letters, FakeWriter()) as runs:
+        kept = await runs.start(SAMPLE)
+        contact = SAMPLE.me.contact.model_copy(update={"phone": "030 23125999"})
+        me = SAMPLE.me.model_copy(update={"contact": contact})
+        letter = await runs.start(SAMPLE.model_copy(update={"me": me}))
+        exported = await runs.decide(letter.run_id, APPROVE)
+    assert b"030 23125999" in _saved_bytes(db)
+
+    async with open_runs(db, letters, FakeWriter()) as runs:
+        await runs.discard(letter.run_id)
+        with pytest.raises(UnknownRunError):
+            await runs.get(letter.run_id)
+        assert await runs.pending() == [kept]
+    assert b"030 23125999" not in _saved_bytes(db)
+    assert letter.run_id.encode() not in _saved_bytes(db)
+    assert Path(exported.path).exists()
+
+
+async def test_discard_also_removes_what_an_earlier_delete_left(
+    db: Path, letters: Path
+) -> None:
+    """Fails without VACUUM on every machine.
+
+    The test above doesn't: Ubuntu's SQLite has secure_delete on by default and
+    overwrites deleted rows itself.
+    """
+    async with open_runs(db, letters, FakeWriter()) as runs:
+        letter = await runs.start(SAMPLE)
+    with closing(sqlite3.connect(db)) as connection:
+        connection.execute("PRAGMA secure_delete = OFF")
+        connection.execute("CREATE TABLE old AS SELECT 'left behind' AS text")
+        connection.execute("DROP TABLE old")
+        connection.commit()
+    assert b"left behind" in _saved_bytes(db)
+
+    async with open_runs(db, letters, FakeWriter()) as runs:
+        await runs.discard(letter.run_id)
+    assert b"left behind" not in _saved_bytes(db)
+
+
+async def test_a_run_that_newer_code_cannot_read_can_be_discarded(
+    db: Path, letters: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class NewerJob(Job):
+        added_without_a_default: str
+
+    async with open_runs(db, letters, FakeWriter()) as runs:
+        letter = await runs.start(SAMPLE)
+        monkeypatch.setattr("cover_letter_agent.workflow.runs.Job", NewerJob)
+        with pytest.raises(ValidationError):
+            await runs.get(letter.run_id)
+        await runs.discard(letter.run_id)
+        assert await runs.pending() == []
 
 
 async def test_pending_lists_the_last_changed_run_first(
