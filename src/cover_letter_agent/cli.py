@@ -22,6 +22,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from cover_letter_agent.inputs.load import load_sample
 from cover_letter_agent.output import format_list, format_status
 from cover_letter_agent.paths import letters_folder, runs_db
 from cover_letter_agent.workflow.runs import (
@@ -105,8 +106,9 @@ def parse_args(argv: Sequence[str] | None) -> Args:
         help="replace the letter with your own text",
         description=(
             "Replace the letter with your own text. Start from "
-            "'cover-letter show RUN > letter.txt'. An edit is not an approval: you "
-            "review the new text again."
+            "'cover-letter show RUN > letter.txt'. Leave out your name and address: "
+            "the export adds them. An edit is not an approval: you review the new "
+            "text again."
         ),
     )
     send_back = commands.add_parser(
@@ -158,7 +160,7 @@ def _read_letter(file: Path) -> str:
 async def _run(args: Args) -> None:
     async with open_runs(runs_db(), letters_folder(), FakeWriter()) as runs:
         if isinstance(args, DraftArgs):
-            _print_letter(await runs.start())
+            _print_letter(await runs.start(load_sample()))
         elif isinstance(args, ListArgs):
             _print_list(await runs.waiting())
         elif isinstance(args, ShowArgs):

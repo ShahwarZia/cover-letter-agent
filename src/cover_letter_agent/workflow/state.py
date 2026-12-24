@@ -4,6 +4,8 @@ from typing import Literal, Self, TypedDict
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from cover_letter_agent.inputs.load import Inputs
+
 
 class LetterState(TypedDict, total=False):
     """Plain values only, because LangGraph saves them after every step.
@@ -12,6 +14,7 @@ class LetterState(TypedDict, total=False):
     """
 
     run_id: str
+    inputs: dict[str, object]  # the run's own copy of its Inputs, never changed
     version: int  # counts the texts: each draft and each edit adds 1
     text: str
     comment: str  # from the last send back
@@ -20,10 +23,14 @@ class LetterState(TypedDict, total=False):
     path: str  # of the exported file
 
 
-def new_state(run_id: str) -> LetterState:
-    """Sets every field, so that a step can read each one without checking."""
+def new_state(run_id: str, inputs: Inputs | None = None) -> LetterState:
+    """Sets every field, so that a step can read each one without checking.
+
+    Only a run that was killed before its first step has no ``inputs``.
+    """
     return {
         "run_id": run_id,
+        "inputs": {} if inputs is None else inputs.model_dump(mode="json"),
         "version": 0,
         "text": "",
         "comment": "",

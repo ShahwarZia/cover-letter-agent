@@ -1,34 +1,42 @@
-"""Who writes the letter. So far only a fake: no model and no ad."""
+"""Who writes the letter, and from what. So far only a fake: no model."""
 
+from dataclasses import dataclass
 from typing import Protocol
 
-# A fictional person and company.
-LETTER = """\
-Sehr geehrte Damen und Herren,
+from job_match_agent.profile import Language
 
-Ihre Anzeige für eine Stelle in der Softwareentwicklung hat mich sofort
-angesprochen. Seit drei Jahren entwickle ich bei der Beispiel GmbH in
-Musterstadt interne Werkzeuge mit Python und betreue sie im Betrieb.
+from cover_letter_agent.inputs.job import Job
 
-Über eine Einladung zu einem Gespräch freue ich mich sehr.
 
-Mit freundlichen Grüßen
-Mara Beispiel"""
+@dataclass(frozen=True)
+class LetterRequest:
+    """All that a writer gets, and so all that a model sees. No contact details."""
+
+    job: Job
+    skills: tuple[str, ...]
+    languages: tuple[Language, ...]
+    facts: dict[str, str]  # by ID: F1, F2, ...
+    comment: str  # what to change, empty for the first draft
 
 
 class Writer(Protocol):
-    async def write(self, comment: str) -> str:
-        """Returns the text of a letter.
-
-        ``comment`` says what to change. It is empty for the first draft.
-        """
+    async def write(self, request: LetterRequest) -> str:
+        """Returns the text of a letter. It ends without a name: the export adds it."""
         ...
 
 
 class FakeWriter:
-    """Always the same letter, plus the comment to show that it arrived."""
+    """A test letter that shows which inputs arrived."""
 
-    async def write(self, comment: str) -> str:
-        if not comment:
-            return LETTER
-        return f"{LETTER}\n\n[Testentwurf. Kommentar: {comment}]"
+    async def write(self, request: LetterRequest) -> str:
+        job = request.job
+        paragraphs = [
+            "Sehr geehrte Damen und Herren,",
+            f"dies ist ein Testentwurf für die Stelle „{job.title}“ ({job.employer}).",
+            next(iter(request.facts.values())),
+            f"Meine Kenntnisse: {', '.join(request.skills[:3])}.",
+        ]
+        if request.comment:
+            paragraphs.append(f"[Kommentar: {request.comment}]")
+        paragraphs.append("Mit freundlichen Grüßen")
+        return "\n\n".join(paragraphs)

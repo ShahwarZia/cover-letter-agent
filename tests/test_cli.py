@@ -4,10 +4,14 @@ from pathlib import Path
 import pytest
 
 from cover_letter_agent.cli import main
+from cover_letter_agent.export import with_contact
+from cover_letter_agent.inputs.load import load_sample
 from cover_letter_agent.paths import data_folder, letters_folder, runs_db
-from cover_letter_agent.writer import LETTER
 
 type Capsys = pytest.CaptureFixture[str]
+
+SAMPLE = load_sample()
+CONTACT = SAMPLE.me.contact
 
 
 @pytest.fixture
@@ -17,6 +21,13 @@ def run_id(capsys: Capsys) -> str:
     assert main(["list"]) == 0
     last_line = capsys.readouterr().out.splitlines()[-1]
     return last_line.split()[0]
+
+
+@pytest.fixture
+def letter(run_id: str, capsys: Capsys) -> str:
+    """The text of that letter."""
+    assert main(["show", run_id]) == 0
+    return capsys.readouterr().out.removesuffix("\n")
 
 
 def _next_commands(run_id: str) -> str:
@@ -51,26 +62,28 @@ def test_draft_prints_the_letter_and_what_comes_next(capsys: Capsys) -> None:
     run_id = listed.out.split()[0]
     assert listed.out == f"{run_id}  version 1  problems: 0\n"
     assert listed.err == ""
-    assert drafted.out == f"{LETTER}\n"
+    assert SAMPLE.job.title in drafted.out
     assert drafted.err == (
         f"\nrun {run_id}, version 1: waiting for your decision\n"
         f"problems: none\n{_next_commands(run_id)}"
     )
+    assert main(["show", run_id]) == 0
+    assert capsys.readouterr() == drafted
 
 
 def test_approve_exports_the_letter_and_prints_its_path(
-    run_id: str, capsys: Capsys
+    run_id: str, letter: str, capsys: Capsys
 ) -> None:
     exported = letters_folder() / f"{run_id}.txt"
     assert not letters_folder().exists()
 
     assert main(["approve", run_id]) == 0
     assert capsys.readouterr() == (f"{exported}\n", "")
-    assert exported.read_text(encoding="utf-8") == LETTER
+    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, letter)
 
     assert main(["show", run_id]) == 0
     out, err = capsys.readouterr()
-    assert out == f"{LETTER}\n"
+    assert out == f"{letter}\n"
     assert err == f"\nrun {run_id}, version 1: exported to {exported}\n"
 
     assert main(["list"]) == 0
@@ -78,7 +91,7 @@ def test_approve_exports_the_letter_and_prints_its_path(
 
 
 def test_show_and_edit_do_not_change_the_letter(
-    run_id: str, tmp_path: Path, capsys: Capsys
+    run_id: str, letter: str, tmp_path: Path, capsys: Capsys
 ) -> None:
     """``cover-letter show RUN > letter.txt``, then ``edit`` with the same file."""
     file = tmp_path / "letter.txt"
@@ -86,25 +99,26 @@ def test_show_and_edit_do_not_change_the_letter(
     file.write_text(capsys.readouterr().out, encoding="utf-8")
 
     assert main(["edit", run_id, str(file)]) == 0
-    assert capsys.readouterr().out == f"{LETTER}\n"
+    assert capsys.readouterr().out == f"{letter}\n"
     assert main(["approve", run_id]) == 0
     exported = letters_folder() / f"{run_id}.txt"
-    assert exported.read_text(encoding="utf-8") == LETTER
+    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, letter)
 
 
 def test_edit_takes_a_file_from_a_windows_editor(
     run_id: str, tmp_path: Path, capsys: Capsys
 ) -> None:
     file = tmp_path / "letter.txt"
-    file.write_bytes(b"\xef\xbb\xbf" + "Schöne Grüße\r\nMara\r\n".encode())
+    file.write_bytes(b"\xef\xbb\xbf" + "Guten Tag,\r\nschöne Grüße\r\n".encode())
 
     assert main(["edit", run_id, str(file)]) == 0
-    assert capsys.readouterr().out == "Schöne Grüße\nMara\n"
+    assert capsys.readouterr().out == "Guten Tag,\nschöne Grüße\n"
     assert not letters_folder().exists()
 
     assert main(["approve", run_id]) == 0
     exported = letters_folder() / f"{run_id}.txt"
-    assert exported.read_bytes() == "Schöne Grüße\nMara".encode()
+    text = with_contact(CONTACT, "Guten Tag,\nschöne Grüße")
+    assert exported.read_bytes() == text.encode()
 
 
 def test_edit_prints_the_problems_and_what_comes_next(
@@ -146,7 +160,7 @@ def test_a_second_approval_gives_1(run_id: str, capsys: Capsys) -> None:
 
 
 def test_a_failed_export_gives_1_and_keeps_the_letter(
-    run_id: str, capsys: Capsys
+    run_id: str, letter: str, capsys: Capsys
 ) -> None:
     letters_folder().write_text("a file where the folder should be")
 
@@ -155,7 +169,7 @@ def test_a_failed_export_gives_1_and_keeps_the_letter(
 
     assert main(["show", run_id]) == 0
     out, err = capsys.readouterr()
-    assert out == f"{LETTER}\n"
+    assert out == f"{letter}\n"
     assert "unfinished" in err
 
 
