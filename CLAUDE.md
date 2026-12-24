@@ -46,6 +46,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - Resuming a run that is not paused raises no error: an unknown run starts from the top, and a finished run ignores the answer. Before a resume, check that `(await graph.aget_state(config)).interrupts` is not empty. `LetterRuns.decide()` does this, so resume only through it.
 - `interrupt(value, response_schema=Decision)` validates the answer and returns a `Decision`. An invalid answer raises `pydantic.ValidationError`, nothing is saved, and the run still waits.
 - The file with the saved runs holds plain values only: no objects in `LetterState`, and resume with `Command(resume=decision.model_dump())`.
+- A waiting run outlives the code that saved it. So a new field in `Job`, `Contact`, `Me` or `Inputs` needs a default, and no field is renamed or removed. Otherwise (tested) a change in `Job` makes `cover-letter list` fail for all runs. A change in the other three doesn't show in `list`, but `approve` and `send-back` fail and leave the run unfinished.
 - In `src/`, call `ainvoke` only inside `tracing_context(enabled=False)`: if tracing is ever on, LangGraph would send the letter to LangSmith. So far only `LetterRuns._run()` calls it.
 - `saver.alist(None)` yields the saves of all runs, the newest first, and holds the saver's lock until it is done. Collect the run IDs first and read the runs afterwards, or the program hangs.
 - The first save of a run holds no values yet. Whether a run exists shows in `snapshot.created_at`, not in `snapshot.values`.
