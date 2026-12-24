@@ -19,9 +19,16 @@ class LetterRequest:
     comment: str  # what to change, empty for the first draft
 
 
+class WriterError(Exception):
+    """The writer gave no letter. The message says why, without any of your data."""
+
+
 class Writer(Protocol):
     async def write(self, request: LetterRequest) -> str:
-        """Returns the text of a letter. It ends without a name: the export adds it."""
+        """Returns the text of a letter. It ends without a name: the export adds it.
+
+        Raises ``WriterError``. Any other exception counts as a bug.
+        """
         ...
 
 

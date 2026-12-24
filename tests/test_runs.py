@@ -1,3 +1,4 @@
+import asyncio
 from dataclasses import replace
 from pathlib import Path
 
@@ -11,12 +12,14 @@ from cover_letter_agent.export import with_contact
 from cover_letter_agent.inputs.load import load_sample
 from cover_letter_agent.workflow.runs import (
     Letter,
+    NothingToRetryError,
     NotWaitingError,
+    StepError,
     UnknownRunError,
     open_runs,
 )
 from cover_letter_agent.workflow.state import Decision
-from cover_letter_agent.writer import FakeWriter, LetterRequest
+from cover_letter_agent.writer import FakeWriter, LetterRequest, WriterError
 
 pytestmark = pytest.mark.anyio
 
@@ -26,8 +29,32 @@ SEND_BACK = Decision(action="send_back", text="Bitte kürzer.")
 
 
 class BrokenWriter:
+    """Has a bug: it raises something other than ``WriterError``."""
+
+    def __init__(self, error: Exception | None = None) -> None:
+        self.error = error or RuntimeError("the writer broke")
+
     async def write(self, request: LetterRequest) -> str:
-        raise RuntimeError("the writer broke")
+        raise self.error
+
+
+class FailingWriter:
+    """Gives no letter, as a hosted model that is overloaded."""
+
+    async def write(self, request: LetterRequest) -> str:
+        raise WriterError("the model answered with HTTP 503")
+
+
+class SlowWriter:
+    """Never finishes, so that a test can stop it."""
+
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+
+    async def write(self, request: LetterRequest) -> str:
+        self.started.set()
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")  # pragma: no cover
 
 
 class RecordingWriter:
@@ -136,7 +163,9 @@ async def test_an_unknown_run_is_refused_and_not_started(
             await runs.get("nope")
         with pytest.raises(UnknownRunError):
             await runs.decide("nope", APPROVE)
-        assert await runs.waiting() == []
+        with pytest.raises(UnknownRunError):
+            await runs.retry("nope")
+        assert await runs.pending() == []
 
 
 async def test_a_second_approval_is_refused(db: Path, letters: Path) -> None:
@@ -148,19 +177,107 @@ async def test_a_second_approval_is_refused(db: Path, letters: Path) -> None:
         assert await runs.get(letter.run_id) == exported
 
 
-async def test_a_failed_step_leaves_the_run_unfinished(db: Path, letters: Path) -> None:
+async def test_a_failed_first_draft_can_be_retried(db: Path, letters: Path) -> None:
+    async with open_runs(db, letters, FailingWriter()) as runs:
+        with pytest.raises(StepError, match="^the model answered with HTTP 503$") as e:
+            await runs.start(SAMPLE)
+        failed = e.value.letter
+        assert (failed.status, failed.version, failed.text) == ("failed", 0, "")
+        assert failed.job == SAMPLE.job
+        # A retry can fail too, and the run can still be retried.
+        with pytest.raises(StepError):
+            await runs.retry(failed.run_id)
+
+    async with open_runs(db, letters, FakeWriter()) as runs:
+        assert await runs.get(failed.run_id) == failed
+        retried = await runs.retry(failed.run_id)
+    assert (retried.status, retried.version) == ("waiting", 1)
+
+
+async def test_a_retry_after_a_failed_send_back_keeps_the_comment(
+    db: Path, letters: Path
+) -> None:
     async with open_runs(db, letters, FakeWriter()) as runs:
         letter = await runs.start(SAMPLE)
-
-    async with open_runs(db, letters, BrokenWriter()) as runs:
-        with pytest.raises(RuntimeError, match="the writer broke"):
+    async with open_runs(db, letters, FailingWriter()) as runs:
+        with pytest.raises(StepError) as caught:
             await runs.decide(letter.run_id, SEND_BACK)
-        failed = await runs.get(letter.run_id)
-        assert failed.status == "unfinished"
-        assert failed.text == letter.text
-        with pytest.raises(NotWaitingError, match="is unfinished, not waiting"):
+        assert caught.value.letter == replace(letter, status="failed")
+        with pytest.raises(NotWaitingError, match="is failed, not waiting"):
             await runs.decide(letter.run_id, APPROVE)
+
+    writer = RecordingWriter()
+    async with open_runs(db, letters, writer) as runs:
+        retried = await runs.retry(letter.run_id)
+    assert (retried.status, retried.version) == ("waiting", 2)
+    assert [request.comment for request in writer.requests] == ["Bitte kürzer."]
     assert not letters.exists()
+
+
+async def test_a_failed_export_needs_no_new_draft_and_no_new_approval(
+    db: Path, letters: Path
+) -> None:
+    async with open_runs(db, letters, FakeWriter()) as runs:
+        letter = await runs.start(SAMPLE)
+        letters.write_text("a file where the folder should be")
+        with pytest.raises(StepError, match="File exists") as caught:
+            await runs.decide(letter.run_id, APPROVE)
+        assert caught.value.letter == replace(letter, status="failed")
+
+    letters.unlink()
+    # The broken writer shows that the retry asks for no draft.
+    async with open_runs(db, letters, BrokenWriter()) as runs:
+        exported = await runs.retry(letter.run_id)
+    assert exported.status == "exported"
+    assert Path(exported.path).read_text(encoding="utf-8") == with_contact(
+        SAMPLE.me.contact, letter.text
+    )
+
+
+@pytest.mark.parametrize("bug", [RuntimeError("the writer broke"), TimeoutError()])
+async def test_a_bug_is_no_step_error_but_the_run_can_be_retried(
+    bug: Exception, db: Path, letters: Path
+) -> None:
+    """A TimeoutError is an OSError, which only the export may announce."""
+    async with open_runs(db, letters, BrokenWriter(bug)) as runs:
+        with pytest.raises(type(bug)):
+            await runs.start(SAMPLE)
+        [failed] = await runs.pending()
+        assert failed.status == "failed"
+
+    async with open_runs(db, letters, FakeWriter()) as runs:
+        assert (await runs.retry(failed.run_id)).status == "waiting"
+
+
+async def test_a_run_stopped_while_drafting_is_unfinished_and_can_be_retried(
+    db: Path, letters: Path
+) -> None:
+    writer = SlowWriter()
+    async with open_runs(db, letters, writer) as runs:
+        start = asyncio.create_task(runs.start(SAMPLE))
+        await writer.started.wait()
+        start.cancel()  # what Ctrl+C does
+        with pytest.raises(asyncio.CancelledError):
+            await start
+
+    async with open_runs(db, letters, FakeWriter()) as runs:
+        [stopped] = await runs.pending()
+        assert stopped.status == "unfinished"
+        assert (await runs.retry(stopped.run_id)).status == "waiting"
+
+
+async def test_a_waiting_or_exported_run_has_nothing_to_retry(
+    db: Path, letters: Path
+) -> None:
+    async with open_runs(db, letters, FakeWriter()) as runs:
+        letter = await runs.start(SAMPLE)
+        with pytest.raises(NothingToRetryError, match="is waiting, there is nothing"):
+            await runs.retry(letter.run_id)
+        assert await runs.get(letter.run_id) == letter
+
+        await runs.decide(letter.run_id, APPROVE)
+        with pytest.raises(NothingToRetryError, match="is exported, there is nothing"):
+            await runs.retry(letter.run_id)
 
 
 async def test_a_run_killed_at_its_start_does_not_break_the_list(
@@ -181,10 +298,11 @@ async def test_a_run_killed_at_its_start_does_not_break_the_list(
         killed = await runs.get("killed")
         assert killed.status == "unfinished"
         assert killed.job is None
-        assert await runs.waiting() == [letter]
+        assert letter in await runs.pending()
+        assert killed in await runs.pending()
 
 
-async def test_waiting_lists_the_last_changed_run_first(
+async def test_pending_lists_the_last_changed_run_first(
     db: Path, letters: Path
 ) -> None:
     async with open_runs(db, letters, FakeWriter()) as runs:
@@ -193,7 +311,7 @@ async def test_waiting_lists_the_last_changed_run_first(
         third = await runs.start(SAMPLE)
         await runs.decide(third.run_id, APPROVE)
         first = await runs.decide(first.run_id, SEND_BACK)
-        assert await runs.waiting() == [first, second]
+        assert await runs.pending() == [first, second]
 
 
 async def test_tracing_is_off_in_every_step(db: Path, letters: Path) -> None:

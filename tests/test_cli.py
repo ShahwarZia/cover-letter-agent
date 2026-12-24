@@ -16,6 +16,7 @@ from cover_letter_agent.paths import (
     profile_file,
     runs_db,
 )
+from cover_letter_agent.writer import LetterRequest, WriterError
 
 type Capsys = pytest.CaptureFixture[str]
 
@@ -94,6 +95,14 @@ def _next_commands(run_id: str) -> str:
     )
 
 
+def _let_the_writer_raise(patch: pytest.MonkeyPatch, error: Exception) -> None:
+    class Writer:
+        async def write(self, request: LetterRequest) -> str:
+            raise error
+
+    patch.setattr("cover_letter_agent.cli.FakeWriter", Writer)
+
+
 def _assert_one_error_line(capsys: Capsys, *parts: str) -> None:
     out, err = capsys.readouterr()
     assert out == ""
@@ -115,7 +124,7 @@ def test_draft_prints_the_letter_and_what_comes_next(capsys: Capsys) -> None:
     listed = capsys.readouterr()
 
     run_id = listed.out.split()[0]
-    assert listed.out == f"{run_id}  version 1  problems: 0  {JOB}\n"
+    assert listed.out == f"{run_id}  waiting     version 1  problems: 0  {JOB}\n"
     assert listed.err == ""
     assert SAMPLE.job.title in drafted.out
     assert drafted.err == (
@@ -181,7 +190,7 @@ def test_approve_exports_the_letter_and_prints_its_path(
     assert err == f"\nrun {run_id}, version 1: exported to {exported}\njob: {JOB}\n"
 
     assert main(["list"]) == 0
-    assert capsys.readouterr() == ("", "no letter is waiting for a decision\n")
+    assert capsys.readouterr() == ("", "no letter is left to export\n")
 
 
 def test_show_and_edit_do_not_change_the_letter(
@@ -227,7 +236,9 @@ def test_edit_prints_the_problems_and_what_comes_next(
         f"problem: 401 words, more than the limit of 400\n{_next_commands(run_id)}"
     )
     assert main(["list"]) == 0
-    assert capsys.readouterr().out == f"{run_id}  version 2  problems: 1  {JOB}\n"
+    assert capsys.readouterr().out == (
+        f"{run_id}  waiting     version 2  problems: 1  {JOB}\n"
+    )
 
 
 def test_send_back_prints_the_new_draft(run_id: str, capsys: Capsys) -> None:
@@ -239,7 +250,13 @@ def test_send_back_prints_the_new_draft(run_id: str, capsys: Capsys) -> None:
 
 
 @pytest.mark.parametrize(
-    "arguments", [["show", "nope"], ["approve", "nope"], ["send-back", "nope", "Text"]]
+    "arguments",
+    [
+        ["show", "nope"],
+        ["approve", "nope"],
+        ["send-back", "nope", "Text"],
+        ["retry", "nope"],
+    ],
 )
 def test_an_unknown_run_gives_1(arguments: list[str], capsys: Capsys) -> None:
     assert main(arguments) == 1
@@ -253,18 +270,72 @@ def test_a_second_approval_gives_1(run_id: str, capsys: Capsys) -> None:
     _assert_one_error_line(capsys, run_id, "is exported, not waiting")
 
 
-def test_a_failed_export_gives_1_and_keeps_the_letter(
+def test_a_failed_export_gives_1_and_retry_exports_the_letter(
     run_id: str, letter: str, capsys: Capsys
 ) -> None:
     letters_folder().write_text("a file where the folder should be")
+    status = (
+        f"\nrun {run_id}, version 1: failed\njob: {JOB}\n"
+        f"next:\n  cover-letter retry {run_id}\n"
+    )
 
     assert main(["approve", run_id]) == 1
-    _assert_one_error_line(capsys, str(letters_folder()))
+    out, err = capsys.readouterr()
+    assert out == ""
+    error, _, rest = err.partition("\n")
+    assert error.startswith("cover-letter: error: ")
+    assert str(letters_folder()) in error
+    assert rest == status
 
     assert main(["show", run_id]) == 0
+    assert capsys.readouterr() == (f"{letter}\n", status)
+
+    letters_folder().unlink()
+    exported = letters_folder() / f"{run_id}.txt"
+    assert main(["retry", run_id]) == 0
+    assert capsys.readouterr() == (f"{exported}\n", "")
+    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, letter)
+
+
+def test_a_failed_draft_is_listed_and_can_be_retried(
+    monkeypatch: pytest.MonkeyPatch, capsys: Capsys
+) -> None:
+    with monkeypatch.context() as patch:
+        _let_the_writer_raise(patch, WriterError("the model answered with HTTP 503"))
+        assert main(["draft", "--sample"]) == 1
     out, err = capsys.readouterr()
-    assert out == f"{letter}\n"
-    assert "unfinished" in err
+    assert out == ""
+    assert err.startswith("cover-letter: error: the model answered with HTTP 503\n\n")
+
+    assert main(["list"]) == 0
+    listed = capsys.readouterr().out
+    run_id = listed.split()[0]
+    assert listed == f"{run_id}  failed      version 0  problems: 0  {JOB}\n"
+
+    assert main(["retry", run_id]) == 0
+    out, err = capsys.readouterr()
+    assert SAMPLE.job.title in out
+    assert _next_commands(run_id) in err
+
+
+def test_a_bug_in_the_writer_keeps_its_traceback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A TimeoutError is an OSError. An error line would show no reason for it."""
+    _let_the_writer_raise(monkeypatch, TimeoutError())
+    with pytest.raises(TimeoutError):
+        main(["draft", "--sample"])
+
+
+def test_a_retry_of_a_waiting_run_gives_1(run_id: str, capsys: Capsys) -> None:
+    assert main(["retry", run_id]) == 1
+    _assert_one_error_line(capsys, run_id, "is waiting, there is nothing to retry")
+
+
+def test_an_unusable_data_folder_gives_1(capsys: Capsys) -> None:
+    data_folder().write_text("a file where the folder should be")
+    assert main(["list"]) == 1
+    _assert_one_error_line(capsys, str(data_folder()))
 
 
 def test_an_unusable_database_gives_1(capsys: Capsys) -> None:

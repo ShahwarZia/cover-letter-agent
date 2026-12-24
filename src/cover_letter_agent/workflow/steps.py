@@ -4,7 +4,7 @@ from pathlib import Path
 
 from langgraph.types import interrupt
 
-from cover_letter_agent.export import with_contact
+from cover_letter_agent.export import ExportError, with_contact
 from cover_letter_agent.inputs.load import Inputs
 from cover_letter_agent.workflow.checks import find_problems
 from cover_letter_agent.workflow.state import Decision, LetterState
@@ -49,10 +49,14 @@ class LetterSteps:
         return {"action": "send_back", "comment": decision.text}
 
     async def export(self, state: LetterState) -> LetterState:
+        """Raises ``ExportError``."""
         contact = Inputs.model_validate(state["inputs"]).me.contact
-        self._letters.mkdir(parents=True, exist_ok=True)
         path = self._letters / f"{state['run_id']}.txt"
-        path.write_text(with_contact(contact, state["text"]), encoding="utf-8")
+        try:
+            self._letters.mkdir(parents=True, exist_ok=True)
+            path.write_text(with_contact(contact, state["text"]), encoding="utf-8")
+        except OSError as exc:
+            raise ExportError(str(exc)) from exc
         return {"path": str(path)}
 
 

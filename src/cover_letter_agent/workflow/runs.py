@@ -1,4 +1,4 @@
-"""Saved runs: start one, look at it, decide on it, list the ones that wait."""
+"""Saved runs: start one, look at it, decide on it, retry it, list the open ones."""
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -12,15 +12,17 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import Command
 from langsmith import tracing_context
 
+from cover_letter_agent.export import ExportError
 from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.inputs.load import Inputs
 from cover_letter_agent.workflow.graph import LetterGraph, build_graph
 from cover_letter_agent.workflow.state import Decision, LetterState, new_state
 from cover_letter_agent.workflow.steps import LetterSteps
-from cover_letter_agent.writer import Writer
+from cover_letter_agent.writer import Writer, WriterError
 
-# unfinished: a step failed, the process was killed, or a step is still running.
-type Status = Literal["waiting", "exported", "unfinished"]
+# failed: a step ended with an error.
+# unfinished: no error, so the process was killed or still runs in another window.
+type Status = Literal["waiting", "exported", "failed", "unfinished"]
 
 
 @dataclass(frozen=True)
@@ -48,6 +50,28 @@ class NotWaitingError(Exception):
         )
 
 
+class NothingToRetryError(Exception):
+    def __init__(self, letter: Letter) -> None:
+        super().__init__(
+            f"run {letter.run_id!r} is {letter.status}, there is nothing to retry"
+        )
+
+
+class StepError(Exception):
+    """A step failed for a reason outside the code, so a retry can help.
+
+    The message is the reason. ``letter`` shows where the run stands now.
+    """
+
+    def __init__(self, reason: str, letter: Letter) -> None:
+        super().__init__(reason)
+        self.letter = letter
+
+
+class DataFolderError(Exception):
+    """The folder for the saved runs can't be created."""
+
+
 class LetterRuns:
     """Get one from ``open_runs``."""
 
@@ -59,10 +83,10 @@ class LetterRuns:
         """Drafts and checks a new letter, up to its first review.
 
         The run saves a copy of ``inputs``, and every later draft uses that copy.
+        Raises ``StepError``. The run is saved then too, so it can be retried.
         """
         run_id = uuid4().hex[:12]
-        await self._run(run_id, new_state(run_id, inputs))
-        return await self.get(run_id)
+        return await self._run(run_id, new_state(run_id, inputs))
 
     async def get(self, run_id: str) -> Letter:
         """Raises ``UnknownRunError``."""
@@ -78,6 +102,10 @@ class LetterRuns:
             status = "waiting"
         elif state["path"]:
             status = "exported"
+        elif any(task.error is not None for task in snapshot.tasks):
+            # Never show the saved error itself: after a bug its text can quote
+            # values from me.toml.
+            status = "failed"
         else:
             status = "unfinished"
         return Letter(
@@ -91,7 +119,7 @@ class LetterRuns:
         )
 
     async def decide(self, run_id: str, decision: Decision) -> Letter:
-        """Raises ``UnknownRunError`` or ``NotWaitingError``.
+        """Raises ``UnknownRunError``, ``NotWaitingError`` or ``StepError``.
 
         The check has to come first, because LangGraph raises no error here: it
         starts an unknown run from the top and ignores the answer to a finished
@@ -100,11 +128,24 @@ class LetterRuns:
         letter = await self.get(run_id)
         if letter.status != "waiting":
             raise NotWaitingError(letter)
-        await self._run(run_id, Command(resume=decision.model_dump()))
-        return await self.get(run_id)
+        return await self._run(run_id, Command(resume=decision.model_dump()))
 
-    async def waiting(self) -> list[Letter]:
-        """The runs that wait for a decision, the last changed first."""
+    async def retry(self, run_id: str) -> Letter:
+        """Goes on at the step that failed or was stopped. Earlier steps don't rerun.
+
+        Raises ``UnknownRunError``, ``NothingToRetryError`` or ``StepError``. The
+        check has to come first, because LangGraph does nothing for the other
+        runs and raises no error.
+        """
+        letter = await self.get(run_id)
+        if letter.status not in ("failed", "unfinished"):
+            raise NothingToRetryError(letter)
+        # None: no new input, go on from the last save. Don't pass an update
+        # here: LangGraph keeps it if the retry fails, and the next one breaks.
+        return await self._run(run_id, None)
+
+    async def pending(self) -> list[Letter]:
+        """The runs that are not exported yet, the last changed first."""
         # Read all IDs before the first get(): alist() holds the saver's lock
         # until it is done. It yields every save of a run, the newest first.
         saved_ids = [
@@ -112,24 +153,39 @@ class LetterRuns:
             async for saved in self._saver.alist(None)
         ]
         letters = [await self.get(run_id) for run_id in dict.fromkeys(saved_ids)]
-        return [letter for letter in letters if letter.status == "waiting"]
+        return [letter for letter in letters if letter.status != "exported"]
 
-    async def _run(self, run_id: str, value: LetterState | Command[str]) -> None:
+    async def _run(
+        self, run_id: str, value: LetterState | Command[str] | None
+    ) -> Letter:
         """Runs the steps up to the next review or the end.
+
+        Raises ``StepError`` for the errors that a step announces. Any other
+        exception is a bug and passes through with its traceback.
 
         The only place that calls ``ainvoke``. With tracing on, LangGraph would
         send the letter to LangSmith.
         """
-        with tracing_context(enabled=False):
-            await self._graph.ainvoke(value, _config(run_id), version="v2")
+        try:
+            with tracing_context(enabled=False):
+                await self._graph.ainvoke(value, _config(run_id), version="v2")
+        except (WriterError, ExportError) as exc:
+            raise StepError(str(exc), await self.get(run_id)) from exc
+        return await self.get(run_id)
 
 
 @asynccontextmanager
 async def open_runs(
     db: Path, letters: Path, writer: Writer
 ) -> AsyncGenerator[LetterRuns]:
-    """Opens the file with the saved runs. A missing file is created."""
-    db.parent.mkdir(parents=True, exist_ok=True)
+    """Opens the file with the saved runs. A missing file is created.
+
+    Raises ``DataFolderError``.
+    """
+    try:
+        db.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise DataFolderError(str(exc)) from exc
     async with AsyncSqliteSaver.from_conn_string(str(db)) as saver:
         yield LetterRuns(build_graph(LetterSteps(writer, letters), saver), saver)
 

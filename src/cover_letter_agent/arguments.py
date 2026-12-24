@@ -31,7 +31,12 @@ class DecideArgs:
     decision: Decision
 
 
-type Args = DraftArgs | ListArgs | ShowArgs | DecideArgs
+@dataclass(frozen=True)
+class RetryArgs:
+    run_id: str
+
+
+type Args = DraftArgs | ListArgs | ShowArgs | DecideArgs | RetryArgs
 
 
 class LetterFileError(Exception):
@@ -66,7 +71,7 @@ def parse_args(argv: Sequence[str] | None) -> Args:
         action="store_true",
         help="use a fictional person and ad: no network, none of your files",
     )
-    commands.add_parser("list", help="list the runs that wait for your decision")
+    commands.add_parser("list", help="list the letters that are not exported yet")
     show = commands.add_parser("show", help="print a letter")
     approve = commands.add_parser("approve", help="export the letter")
     edit = commands.add_parser(
@@ -82,7 +87,15 @@ def parse_args(argv: Sequence[str] | None) -> Args:
     send_back = commands.add_parser(
         "send-back", help="ask for a new draft and say what to change"
     )
-    for command in (show, approve, edit, send_back):
+    retry = commands.add_parser(
+        "retry",
+        help="go on with a failed or unfinished run",
+        description=(
+            "Go on at the step that failed or was stopped. The steps before it "
+            "don't run again, and the run keeps your comment and your approval."
+        ),
+    )
+    for command in (show, approve, edit, send_back, retry):
         command.add_argument(
             "run_id", metavar="RUN", help="ID of the run, see 'cover-letter list'"
         )
@@ -103,6 +116,8 @@ def parse_args(argv: Sequence[str] | None) -> Args:
         return ListArgs()
     if namespace.command == "show":
         return ShowArgs(namespace.run_id)
+    if namespace.command == "retry":
+        return RetryArgs(namespace.run_id)
     if namespace.command == "approve":
         return DecideArgs(namespace.run_id, Decision(action="approve"))
     if namespace.command == "edit":

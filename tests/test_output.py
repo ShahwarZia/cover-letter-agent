@@ -14,6 +14,7 @@ def test_a_run_without_a_job() -> None:
         path="",
     )
     assert format_status(killed) == (
-        "run killed, version 0: unfinished, a step failed or is still running"
+        "run killed, version 0: unfinished, stopped or still running in another window"
+        "\nnext:\n  cover-letter retry killed"
     )
-    assert format_list([killed]) == "killed  version 0  problems: 0"
+    assert format_list([killed]) == "killed  unfinished  version 0  problems: 0"

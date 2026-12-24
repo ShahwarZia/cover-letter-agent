@@ -6,11 +6,13 @@ from cover_letter_agent.workflow.runs import Letter
 
 
 def format_status(letter: Letter) -> str:
-    """Where the run stands. For a review also the problems and the next commands."""
+    """Where the run stands and the next commands. For a review also the problems."""
     if letter.status == "exported":
         status = f"exported to {letter.path}"
+    elif letter.status == "failed":
+        status = "failed"
     elif letter.status == "unfinished":
-        status = "unfinished, a step failed or is still running"
+        status = "unfinished, stopped or still running in another window"
     else:
         status = "waiting for your decision"
     lines = [f"run {letter.run_id}, version {letter.version}: {status}"]
@@ -25,6 +27,8 @@ def format_status(letter: Letter) -> str:
             f"  cover-letter edit {letter.run_id} FILE",
             f'  cover-letter send-back {letter.run_id} "COMMENT"',
         ]
+    elif letter.status != "exported":
+        lines += ["next:", f"  cover-letter retry {letter.run_id}"]
     return "\n".join(lines)
 
 
@@ -36,6 +40,7 @@ def format_list(letters: Sequence[Letter]) -> str:
 def _list_line(letter: Letter) -> str:
     columns = [
         letter.run_id,
+        f"{letter.status:<10}",  # as wide as "unfinished"
         f"version {letter.version}",
         f"problems: {len(letter.problems)}",
     ]
