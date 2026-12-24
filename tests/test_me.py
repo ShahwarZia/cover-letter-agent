@@ -85,9 +85,12 @@ WRONG_ID = "[key]: String should match pattern '^F[1-9][0-9]?$'"
             id="typo-in-a-key",
         ),
         pytest.param(
-            _me("030 23125001", " "),
-            "contact.phone: String should have at least 1 character",
-            id="empty-field",
+            _me("030 23125001", " "), "contact.phone: is empty", id="empty-field"
+        ),
+        pytest.param(
+            _me("Ich habe für Werkstätten entwickelt.", ""),
+            "facts.F2: is empty",
+            id="empty-fact",
         ),
         pytest.param(
             _me("Mara Beispiel", "x" * 101),

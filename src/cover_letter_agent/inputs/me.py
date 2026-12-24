@@ -5,11 +5,31 @@ from pathlib import Path
 from typing import Annotated
 
 from job_match_agent.schema import compact_errors
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+)
+from pydantic_core import PydanticCustomError
 
-type ContactText = Annotated[str, StringConstraints(min_length=1, max_length=100)]
+
+def _not_empty(text: str) -> str:
+    """``min_length=1`` would say "String should have at least 1 character"."""
+    if not text:
+        raise PydanticCustomError("empty", "is empty")
+    return text
+
+
+type ContactText = Annotated[
+    str, StringConstraints(max_length=100), AfterValidator(_not_empty)
+]
 type FactId = Annotated[str, StringConstraints(pattern=r"^F[1-9][0-9]?$")]
-type Fact = Annotated[str, StringConstraints(min_length=1, max_length=400)]
+type Fact = Annotated[
+    str, StringConstraints(max_length=400), AfterValidator(_not_empty)
+]
 
 
 class _Table(BaseModel):
