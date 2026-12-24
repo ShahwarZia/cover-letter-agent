@@ -57,6 +57,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `LetterRequest` is all that a writer gets. `tests/test_runs.py` compares it as a whole, so a new field fails there until the test names it too.
 - Never put a real CV, profile, letter or contact details into the repo.
 - Never open my real profile, my `me.toml` (contact details and facts), my letters or my saved runs.
+- Never open `.env`, which holds my real API key, not with a shell command or a script either.
 - Tests and samples use fictional data only.
 - An error never holds a value from `me.toml` or the BA's URL. Raise it with `from None`, or a traceback shows them.
 - Never turn on LangSmith tracing (`LANGSMITH_TRACING`, `LANGCHAIN_TRACING_V2`): it would send every run to LangSmith, with the letter, my facts and my contact details.
