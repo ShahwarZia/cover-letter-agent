@@ -1,15 +1,17 @@
 """The four steps of a run. ``graph.py`` puts them in order."""
 
+from datetime import date
 from pathlib import Path
 
 from langgraph.types import interrupt
 
+from cover_letter_agent.claims.compare import false_claims
 from cover_letter_agent.export import ExportError, with_contact
 from cover_letter_agent.inputs.load import Inputs
 from cover_letter_agent.letter import letter_text, only_paragraphs
 from cover_letter_agent.workflow.checks import find_problems
 from cover_letter_agent.workflow.state import Answer, LetterState
-from cover_letter_agent.writer.types import LetterRequest, PickWriter
+from cover_letter_agent.writer.types import LetterRequest, Paragraph, PickWriter
 
 
 class LetterSteps:
@@ -40,7 +42,18 @@ class LetterSteps:
         }
 
     async def check(self, state: LetterState) -> LetterState:
-        return {"problems": find_problems(state["text"])}
+        """After an edit there are no paragraphs, so only the length counts."""
+        paragraphs = [
+            Paragraph.model_validate(paragraph)
+            for paragraph in state.get("paragraphs", [])
+        ]
+        inputs = Inputs.model_validate(state["inputs"])
+        return {
+            "problems": [
+                *find_problems(state["text"]),
+                *false_claims(paragraphs, inputs, date.today()),
+            ]
+        }
 
     async def review(self, state: LetterState) -> LetterState:
         """Pauses the run until there is a decision, and saves its new inputs.

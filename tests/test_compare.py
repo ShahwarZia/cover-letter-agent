@@ -1,0 +1,193 @@
+from datetime import date
+
+import pytest
+
+from cover_letter_agent.claims.compare import false_claims
+from cover_letter_agent.inputs.load import Inputs, load_sample
+from cover_letter_agent.inputs.me import Me, Place
+from cover_letter_agent.writer.types import Paragraph
+
+SAMPLE = load_sample()
+WEB = Place(kind="work", employer="Muster Web GmbH, Berlin")
+SHOP = Place(kind="work", employer="BSA AG")  # looks like a technology
+FACTS = {
+    "F1": (WEB, "Von Oktober 2021 bis Dezember 2023 war ich Entwicklerin."),
+    "F2": (WEB, "Ich habe einen Planer für 40 Büros mitentwickelt (Vue 3, NestJS)."),
+    "F3": (
+        SHOP,
+        "Von Januar 2024 bis Dezember 2025 habe ich einen Shop gebaut (MySQL).",
+    ),
+    "F4": (Place(kind="own_project"), "Ich habe eine App gebaut (Vue 3, KI, RAG)."),
+    "F5": (
+        Place(kind="education"),
+        "Meine Bachelorarbeit habe ich bei Muster Web geschrieben (Python).",
+    ),
+    "F6": (Place(kind="about_me"), "Ich plane gern. Ich habe erst 12 Büros besucht."),
+}
+INPUTS = Inputs(
+    job=SAMPLE.job,
+    profile=SAMPLE.profile,
+    me=Me(
+        contact=SAMPLE.me.contact,
+        facts={fact_id: text for fact_id, (_, text) in FACTS.items()},
+        places={fact_id: place for fact_id, (place, _) in FACTS.items()},
+    ),
+)
+
+
+def _paragraph(facts: str, text: str) -> Paragraph:
+    return Paragraph(facts=tuple(facts.split()), text=text)
+
+
+def _problems(*paragraphs: Paragraph, inputs: Inputs = INPUTS) -> list[str]:
+    return false_claims(paragraphs, inputs, today=date(2026, 12, 25))
+
+
+INTRO = _paragraph("F5", "Ich habe einen Bachelor.")
+
+
+@pytest.mark.parametrize(
+    ("facts", "text", "problem"),
+    [
+        ("", "Ich baue gern Apps.", "it names no fact"),
+        ("F6 F99", "Ich plane gern.", "there is no fact F99"),
+        (
+            "F1 F3",
+            "Bei der Muster Web GmbH habe ich einen Shop gebaut.",
+            "it uses F3 from BSA, but names only Muster Web",
+        ),
+        (
+            "F3",
+            "Bei Muster Web habe ich einen Shop gebaut.",
+            "it names Muster Web, but no fact from there",
+        ),
+        (
+            "F1",
+            "Bei Muster Web war ich gern. Danach war ich bei der BSA AG.",
+            "it names BSA, but no fact from there",
+        ),
+        (
+            "F4",
+            "Eigenständig habe ich eine App für Stellenanzeigen gebaut.",
+            "it uses an own project (F4), but doesn't say so",
+        ),
+        (
+            "F1 F2",
+            "Ich habe einen Planer für Büros entwickelt.",
+            'it says "entwickelt", but the fact says "mitentwickelt" (F2)',
+        ),
+        (
+            "F2 F3",
+            "Bei Muster Web entwickelte ich einen Planer. Danach war ich bei BSA.",
+            'it says "entwickelt", but the fact says "mitentwickelt" (F2)',
+        ),
+        (
+            "F1 F2",
+            "Dort habe ich mit React gearbeitet.",
+            "React is not in F1, F2",
+        ),
+        (
+            "F2 F3",
+            "Bei Muster Web gab es viel zu tun, und ich habe dort MySQL gelernt. "
+            "Danach war ich bei BSA.",
+            "MySQL is not in any fact of Muster Web",
+        ),
+        (
+            "F1",
+            "Das Programm läuft in 50 Büros.",
+            "the number 50 is not in any fact of Muster Web",
+        ),
+        (
+            "F1 F3",
+            "Bei BSA war ich ab 2021. Vorher war ich bei Muster Web.",
+            "the number 2021 is not in any fact of BSA",
+        ),
+        (
+            "F1 F6",
+            "Dort war ich vier Jahre.",
+            '"vier Jahre" doesn\'t follow from any fact of Muster Web or about_me',
+        ),
+    ],
+)
+def test_a_false_claim(facts: str, text: str, problem: str) -> None:
+    assert _problems(INTRO, _paragraph(facts, text)) == [f"paragraph 2: {problem}"]
+
+
+@pytest.mark.parametrize(
+    ("facts", "text"),
+    [
+        ("F1 F3", "Ich habe vier Jahre als Entwicklerin gearbeitet."),
+        ("F1 F3", "Erst war ich zwei Jahre bei Muster Web, dann bei der BSA AG."),
+        (
+            "F1 F3",
+            "Bei Muster Web war ich Entwicklerin. "
+            "Dort war ich bis 2023, danach bis 2025 bei BSA.",
+        ),
+        ("F2", "Von 2021 bis 2023 habe ich mit Vue.js an einem Planer gearbeitet."),
+        ("F2", "Im Team haben wir einen Planer für 40 Büros entwickelt."),
+        ("F2 F4", "Ich habe einen Planer mitentwickelt. Privat habe ich entwickelt."),
+        ("F2 F4", "Bei Muster Web gab es NestJS, in einem eigenen Projekt auch RAG."),
+        ("F2 F6", "Für Muster Web habe ich erst 12 Büros besucht."),
+        ("F5", "Bei Muster Web habe ich in meiner Bachelorarbeit Python benutzt."),
+        ("F3", "Sie arbeiten mit Kubernetes. Das möchte ich gern lernen."),
+        ("L1", "Ich spreche sehr gut Englisch."),
+    ],
+)
+def test_a_true_paragraph(facts: str, text: str) -> None:
+    assert _problems(INTRO, _paragraph(facts, text)) == []
+
+
+def test_the_first_paragraph_may_name_all_my_technologies() -> None:
+    """It says what draws me to the job."""
+    rag = _paragraph("F1", "Mir gefällt, dass ich bei Ihnen RAG benutzen kann.")
+    assert _problems(rag, rag) == ["paragraph 2: RAG is not in F1"]
+
+    react = _paragraph("F1", "Mir gefällt, dass ich bei Ihnen React benutzen kann.")
+    assert _problems(react) == ["paragraph 1: React is not in any fact"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Bei Muster Web habe ich mit MySQL gearbeitet.",
+        "Seit 2021 arbeite ich mit MySQL.",
+        "Ich habe zwei Jahre Erfahrung mit MySQL.",
+    ],
+)
+def test_but_not_together_with_the_wrong_employer_or_time(text: str) -> None:
+    assert _problems(_paragraph("F1", text)) == [
+        "paragraph 1: MySQL is not in any fact of Muster Web"
+    ]
+
+
+def test_the_first_paragraph_may_count_all_my_jobs() -> None:
+    """Even if the model names only one of them, the sentence is true."""
+    intro = _paragraph("F1", "Ich bin Entwicklerin mit vier Jahren Erfahrung.")
+    assert _problems(intro, intro) == [
+        'paragraph 2: "vier Jahren" doesn\'t follow from any fact of Muster Web'
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Bei Muster Web war ich vier Jahre.", "Ich habe vier Jahre mit Vue gearbeitet."],
+)
+def test_but_not_for_one_employer_or_one_technology(text: str) -> None:
+    assert _problems(_paragraph("F2", text)) == [
+        'paragraph 1: "vier Jahre" doesn\'t follow from any fact of Muster Web'
+    ]
+
+
+def test_each_problem_is_there_once() -> None:
+    paragraph = _paragraph("F1", "Ich kann React. Mit React baue ich Apps.")
+    assert _problems(INTRO, paragraph) == ["paragraph 2: React is not in F1"]
+
+
+def test_a_run_saved_before_facts_had_a_place() -> None:
+    """Nobody knows the employers, so only the facts and their IDs count."""
+    me = INPUTS.me.model_copy(update={"places": {}})
+    old = INPUTS.model_copy(update={"me": me})
+    paragraph = _paragraph("F1", "Bei Muster Web war ich ab 2024 mit MySQL.")
+    assert _problems(INTRO, paragraph, inputs=old) == [
+        "paragraph 2: MySQL is not in F1"
+    ]

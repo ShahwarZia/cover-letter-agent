@@ -101,7 +101,7 @@ def test_a_run_saved_before_facts_had_a_place() -> None:
     assert user_prompt(request).endswith(
         "<facts>\nPlace not known:\nF1: Ich lerne Rust.\n</facts>"
     )
-    assert all_facts(request) == {"F1": "Ich lerne Rust."}
+    assert all_facts(request.facts, request.languages) == {"F1": "Ich lerne Rust."}
 
 
 @pytest.mark.parametrize(
@@ -119,8 +119,7 @@ def test_a_run_saved_before_facts_had_a_place() -> None:
     ],
 )
 def test_a_language_has_words_and_no_level(level: str | None, words: str) -> None:
-    languages = (Language(language="Spanisch", level=level),)
-    facts = all_facts(replace(REQUEST, languages=languages))
+    facts = all_facts(REQUEST.facts, [Language(language="Spanisch", level=level)])
     assert facts["L1"] == f"Sprachen: Spanisch{words}"
 
 

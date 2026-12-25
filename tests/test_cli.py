@@ -28,7 +28,7 @@ SAMPLE = load_sample()
 CONTACT = SAMPLE.me.contact
 JOB = f"{SAMPLE.job.title}, {SAMPLE.job.employer}"
 SAMPLE_FACTS = (
-    "facts: paragraph 1: none | paragraph 2: F1\nnot in your facts: Kubernetes\n"
+    "facts: paragraph 1: F1 | paragraph 2: F1\nnot in your facts: Kubernetes\n"
 )
 REF = "10000-1234567890-S"
 SETTINGS = """\
@@ -39,7 +39,7 @@ LLM_API_KEY=xq7-Zw93
 LETTER = """\
 Sehr geehrte Damen und Herren,
 
-seit 2022 baue ich Webanwendungen.
+seit 2019 baue ich Webanwendungen.
 
 Meinen Bachelor habe ich in Berlin gemacht.
 
@@ -94,7 +94,7 @@ class FakeService:
         answer = {
             "gaps": ["NestJS", "React"],
             "paragraphs": [
-                {"facts": ["F1", "F3"], "text": "Seit 2022 baue ich Webanwendungen."},
+                {"facts": ["F1", "F2"], "text": "Seit 2019 baue ich Webanwendungen."},
                 {
                     "facts": ["F4"],
                     "text": "Meinen Bachelor habe ich in Berlin gemacht.",
@@ -217,7 +217,7 @@ def test_a_model_writes_the_letter_for_a_real_ad(
     assert err.startswith("asking first ...\n\nrun ")
     assert (
         "\njob: Backend-Entwickler (m/w/d), Muster AG\n"
-        "facts: paragraph 1: F1, F3 | paragraph 2: F4\n"
+        "facts: paragraph 1: F1, F2 | paragraph 2: F4\n"
         "not in your facts: NestJS, React\n"
         "problems: none\n"
     ) in err
@@ -261,6 +261,18 @@ def test_decisions_use_my_files_as_they_are_now(
         "changed and loaded again: me.toml\n",
     )
     assert "030 23125999" in exported.read_text(encoding="utf-8")
+
+
+def test_a_false_claim_is_a_problem_but_does_not_block_the_approval(
+    my_run_id: str, capsys: Capsys
+) -> None:
+    """The model writes 2019 again, but now my facts say 2020."""
+    _change(me_file(), "Von 2019", "Von 2020")
+    assert main(["send-back", my_run_id, "Bitte kürzer."]) == 0
+    assert (
+        "\nproblem: paragraph 1: the number 2019 is not in any fact of Muster Web\n"
+    ) in capsys.readouterr().err
+    assert main(["approve", my_run_id]) == 0
 
 
 @pytest.mark.usefixtures("my_files")

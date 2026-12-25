@@ -47,7 +47,7 @@ APPROVE = Decision(action="approve")
 SEND_BACK = Decision(action="send_back", text="Bitte kürzer.")
 DRAFT = Draft(
     paragraphs=(
-        Paragraph(facts=("F1", "F3"), text="Seit 2022 baue ich Webanwendungen."),
+        Paragraph(facts=("F1", "F2"), text="Seit 2022 baue ich Webanwendungen."),
         Paragraph(facts=("F4",), text="Ich habe einen Bachelor."),
     ),
     gaps=("Kubernetes",),

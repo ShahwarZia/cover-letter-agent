@@ -10,7 +10,7 @@ from cover_letter_agent.inputs.me import Place
 from cover_letter_agent.writer.types import LetterRequest
 
 _RULES = Path(__file__).parent / "prompt.md"
-_LANGUAGES_ID = "L1"
+LANGUAGES_ID = "L1"
 
 # Words, because a model copies a level like "B2" into the letter.
 _IN_WORDS: dict[Level | None, str] = {
@@ -52,12 +52,12 @@ def user_prompt(request: LetterRequest) -> str:
     return "\n\n".join(parts)
 
 
-def all_facts(request: LetterRequest) -> dict[str, str]:
+def all_facts(facts: dict[str, str], languages: Sequence[Language]) -> dict[str, str]:
     """By ID. The languages are a fact too, so that a paragraph can name them."""
-    if not request.languages:
-        return request.facts
-    spoken = ", ".join(_language(language) for language in request.languages)
-    return request.facts | {_LANGUAGES_ID: f"Sprachen: {spoken}"}
+    if not languages:
+        return facts
+    spoken = ", ".join(_language(language) for language in languages)
+    return facts | {LANGUAGES_ID: f"Sprachen: {spoken}"}
 
 
 def _language(language: Language) -> str:
@@ -68,8 +68,8 @@ def _language(language: Language) -> str:
 def _by_place(request: LetterRequest) -> str:
     """The facts of one place stand together, or the model mixes up the employers."""
     groups: dict[str, list[str]] = {}
-    for fact_id, fact in all_facts(request).items():
-        if fact_id == _LANGUAGES_ID:
+    for fact_id, fact in all_facts(request.facts, request.languages).items():
+        if fact_id == LANGUAGES_ID:
             heading = "Languages"
         else:
             heading = _heading(request.places.get(fact_id))

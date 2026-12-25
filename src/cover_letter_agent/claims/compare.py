@@ -1,0 +1,222 @@
+"""Compares each paragraph of a letter with the facts that it names."""
+
+import re
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
+from datetime import date
+
+from job_match_agent.text import normalize
+
+from cover_letter_agent.claims.names import has_name, short_name, without_names
+from cover_letter_agent.claims.sentences import claims_in
+from cover_letter_agent.claims.technologies import Technologies, shows
+from cover_letter_agent.claims.times import lengths, lengths_shown, numbers
+from cover_letter_agent.inputs.load import Inputs
+from cover_letter_agent.inputs.me import Place
+from cover_letter_agent.writer.prompt import LANGUAGES_ID, all_facts
+from cover_letter_agent.writer.types import Paragraph
+
+_YEAR = re.compile(r"\b(?:19|20)\d\d\b")
+# "eigenen" and "Eigenprojekt". But "eigenständig" says how you worked, not for whom.
+_OWN_PROJECT = re.compile(
+    r"\beigen(?!tlich|ständig|verantwort|schaft|initiativ)|\bprivat|freizeit",
+    re.IGNORECASE,
+)
+_DEVELOPED = re.compile(r"\bentwickelte?\b", re.IGNORECASE)  # not "mitentwickelt"
+_TOGETHER = re.compile(
+    r"\b(?:wir|\w*teams?|gemeinsam|zusammen|kolleg\w*)\b", re.IGNORECASE
+)
+# In a fact: you did it alone.
+_ALONE = re.compile(
+    r"\b(?:entwickelt|gebaut|programmiert|umgesetzt|geschrieben|erstellt)\b",
+    re.IGNORECASE,
+)
+
+
+def false_claims(
+    paragraphs: Sequence[Paragraph], inputs: Inputs, today: date
+) -> list[str]:
+    """What the letter says about you, but its facts don't show.
+
+    It compares words. So it can't find a false claim without a name or a number,
+    and sometimes it is wrong. That is why a problem never blocks an approval.
+    """
+    comparison = _Comparison(inputs, today)
+    problems = [
+        f"paragraph {number}: {problem}"
+        for number, paragraph in enumerate(paragraphs, start=1)
+        for problem in comparison.problems(paragraph, is_first=number == 1)
+    ]
+    return list(dict.fromkeys(problems))
+
+
+@dataclass(frozen=True)
+class _Fact:
+    fact_id: str
+    text: str
+    kind: str  # "work", "own_project", ... as in Place
+    place: str  # as a problem calls it: "Muster Web", "own projects", ...
+
+
+@dataclass(frozen=True)
+class _Source:
+    """The facts that have to show a claim, and what a problem calls them."""
+
+    name: str
+    facts: Sequence[_Fact]
+
+
+class _Comparison:
+    def __init__(self, inputs: Inputs, today: date) -> None:
+        me = inputs.me
+        self._facts = {
+            fact_id: _to_fact(fact_id, text, me.places.get(fact_id))
+            for fact_id, text in all_facts(me.facts, inputs.profile.languages).items()
+        }
+        self._employers = {f.place for f in self._facts.values() if f.kind == "work"}
+        self._company = short_name(inputs.job.employer)
+        self._technologies = Technologies(me.facts.values(), inputs.profile.skills)
+        self._today = today
+
+    def problems(self, paragraph: Paragraph, *, is_first: bool) -> Iterator[str]:
+        ids = dict.fromkeys(paragraph.facts)
+        if not ids:
+            yield "it names no fact"
+        for fact_id in ids:
+            if fact_id not in self._facts:
+                yield f"there is no fact {fact_id}"
+        facts = [self._facts[fact_id] for fact_id in ids if fact_id in self._facts]
+        if not facts:
+            return  # there is nothing to compare the text with
+        yield from self._wrong_employer(paragraph.text, facts)
+        yield from _hidden_own_project(paragraph.text, facts)
+        for sentence in claims_in(paragraph.text, self._company):
+            yield from self._more_than_a_part(sentence, facts)
+            yield from self._not_shown(sentence, facts, is_first=is_first)
+
+    def _wrong_employer(self, text: str, facts: Sequence[_Fact]) -> Iterator[str]:
+        """A paragraph names all employers of its facts or none, and no other one.
+
+        If it names only one, the work for the other sounds like work for this one.
+        """
+        jobs = [fact for fact in facts if fact.kind == "work"]
+        named = self._employers_in(text)
+        in_facts = {fact.place for fact in jobs}.union(
+            *(self._employers_in(fact.text) for fact in facts)
+        )
+        if wrong := named - in_facts:
+            yield f"it names {' and '.join(sorted(wrong))}, but no fact from there"
+        elif named:
+            for fact in jobs:
+                if fact.place not in named:
+                    yield (
+                        f"it uses {fact.fact_id} from {fact.place}, but names only "
+                        f"{' and '.join(sorted(named))}"
+                    )
+
+    def _more_than_a_part(self, sentence: str, facts: Sequence[_Fact]) -> Iterator[str]:
+        """You developed it with others, but it sounds as if you did it alone."""
+        if employers := self._employers_in(sentence):
+            facts = [fact for fact in facts if fact.place in employers]
+        together = [f.fact_id for f in facts if "mitentwickelt" in f.text.casefold()]
+        alone = any(_ALONE.search(fact.text) for fact in facts)
+        says_alone = _DEVELOPED.search(sentence) and not _TOGETHER.search(sentence)
+        if together and not alone and says_alone:
+            yield (
+                'it says "entwickelt", but the fact says "mitentwickelt" '
+                f"({', '.join(together)})"
+            )
+
+    def _sources(
+        self, sentence: str, facts: Sequence[_Fact], *, is_first: bool
+    ) -> tuple[_Source, _Source]:
+        """The facts for the technologies of a sentence, and those for its numbers."""
+        employers = self._employers_in(sentence)
+        # For numbers, because a date often stands in another fact of the same job.
+        same_places = self._of([*dict.fromkeys(fact.place for fact in facts)])
+        if is_first:
+            # It says what draws you to the job, and that can be anything you know.
+            # But not if it says where, when or how long you worked with it.
+            if employers or _YEAR.search(sentence) or lengths(sentence):
+                return same_places, same_places
+            return _Source("any fact", [*self._facts.values()]), same_places
+        if len(employers) == 1 and not _starts_elsewhere(sentence, *employers):
+            # "Bei A habe ich mit MySQL gearbeitet" is false if only B has MySQL.
+            places = [*employers]
+            if _OWN_PROJECT.search(sentence):
+                places.append("own projects")
+            if any(fact.kind == "about_me" for fact in facts):
+                places.append("about_me")  # no real place, so it can be from here
+            this_job = self._of(places)
+            return this_job, this_job
+        return _Source(", ".join(fact.fact_id for fact in facts), facts), same_places
+
+    def _not_shown(
+        self, sentence: str, facts: Sequence[_Fact], *, is_first: bool
+    ) -> Iterator[str]:
+        for_technologies, for_numbers = self._sources(
+            sentence, facts, is_first=is_first
+        )
+        text = without_names(sentence, {*self._employers, self._company})
+        technologies, rest = self._technologies.take_out(text)
+        for technology in technologies:
+            if not any(shows(fact.text, technology) for fact in for_technologies.facts):
+                yield f"{technology} is not in {for_technologies.name}"
+
+        jobs = [fact for fact in for_numbers.facts if fact.kind == "work"]
+        if is_first and not technologies and not self._employers_in(sentence):
+            # "vier Jahre Berufserfahrung" is the time of all your jobs, even if the
+            # paragraph names only one of them. "vier Jahre mit Vue" is not.
+            jobs = [fact for fact in self._facts.values() if fact.kind == "work"]
+        shown_lengths = lengths_shown(
+            [fact.text for fact in for_numbers.facts],
+            [fact.text for fact in jobs],
+            self._today,
+        )
+        for words, length in lengths(text).items():
+            if length not in shown_lengths:
+                yield f'"{words}" doesn\'t follow from {for_numbers.name}'
+
+        shown_numbers = {n for fact in for_numbers.facts for n in numbers(fact.text)}
+        for number in numbers(rest):
+            if number not in shown_numbers:
+                yield f"the number {number} is not in {for_numbers.name}"
+
+    def _of(self, places: Sequence[str]) -> _Source:
+        """Their facts, and those without an employer that name one of them."""
+        return _Source(
+            f"any fact of {' or '.join(places)}",
+            [
+                fact
+                for fact in self._facts.values()
+                if fact.place in places
+                or (fact.kind != "work" and self._employers_in(fact.text) & {*places})
+            ],
+        )
+
+    def _employers_in(self, text: str) -> set[str]:
+        return {employer for employer in self._employers if has_name(text, employer)}
+
+
+def _to_fact(fact_id: str, text: str, place: Place | None) -> _Fact:
+    if place is None:
+        # The second case is a run from before facts had a place.
+        name = "languages" if fact_id == LANGUAGES_ID else "an unknown place"
+        return _Fact(fact_id, text, kind=name, place=name)
+    if place.kind == "work":
+        name = short_name(place.employer)
+    else:
+        name = "own projects" if place.kind == "own_project" else place.kind
+    return _Fact(fact_id, text, place.kind, name)
+
+
+def _starts_elsewhere(sentence: str, employer: str) -> bool:
+    """Because "Dort war ich bis 2023, danach bei A" is about two employers."""
+    before_the_name = normalize(sentence).split(normalize(employer))[0]
+    return re.search(r"\bdort\b", before_the_name) is not None
+
+
+def _hidden_own_project(text: str, facts: Sequence[_Fact]) -> Iterator[str]:
+    projects = [fact.fact_id for fact in facts if fact.kind == "own_project"]
+    if projects and not _OWN_PROJECT.search(text):
+        yield f"it uses an own project ({', '.join(projects)}), but doesn't say so"

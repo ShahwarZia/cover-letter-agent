@@ -10,12 +10,12 @@ class FakeWriter:
         job = request.job
         intro = f"dies ist ein Testentwurf für „{job.title}“ ({job.employer})."
         fact_id, fact = next(iter(request.facts.items()))
-        paragraphs = [
-            Paragraph(facts=(), text=intro),
-            Paragraph(facts=(fact_id,), text=fact),
-        ]
+        texts = [intro, fact]
         if request.comment:
-            comment = f"[Kommentar: {request.comment}]"
-            paragraphs.append(Paragraph(facts=(), text=comment))
-        # The sample ad asks for it, and the sample person has no fact about it.
-        return Draft(paragraphs=tuple(paragraphs), gaps=("Kubernetes",))
+            texts.append(f"[Kommentar: {request.comment}]")
+        return Draft(
+            # Each one names the fact, because without one the check finds a problem.
+            paragraphs=tuple(Paragraph(facts=(fact_id,), text=text) for text in texts),
+            # The sample ad asks for it, and the sample person has no fact about it.
+            gaps=("Kubernetes",),
+        )

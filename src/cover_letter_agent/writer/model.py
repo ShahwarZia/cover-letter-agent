@@ -40,7 +40,7 @@ class ModelWriter:
                     SystemMessage(content=system_prompt(request.languages)),
                     UserMessage(content=user_prompt(request)),
                 ],
-                response_format=_schema(all_facts(request)),
+                response_format=_schema(all_facts(request.facts, request.languages)),
             )
         except ServiceError as exc:
             raise WriterError(str(exc)) from exc

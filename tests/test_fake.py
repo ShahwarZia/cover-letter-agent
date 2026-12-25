@@ -20,7 +20,7 @@ REQUEST = LetterRequest(
 DRAFT = Draft(
     paragraphs=(
         Paragraph(
-            facts=(),
+            facts=("F1",),
             text="dies ist ein Testentwurf für „Softwareentwickler Frontend (m/w/d)“ "
             "(Beispiel Software GmbH).",
         ),
@@ -36,5 +36,5 @@ async def test_the_test_letter_shows_the_inputs() -> None:
 
 async def test_the_comment_is_the_last_paragraph() -> None:
     draft = await FakeWriter().write(replace(REQUEST, comment="Bitte kürzer."))
-    comment = Paragraph(facts=(), text="[Kommentar: Bitte kürzer.]")
+    comment = Paragraph(facts=("F1",), text="[Kommentar: Bitte kürzer.]")
     assert draft.paragraphs == (*DRAFT.paragraphs, comment)
