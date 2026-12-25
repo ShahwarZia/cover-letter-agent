@@ -12,6 +12,7 @@ from cover_letter_agent.claims.technologies import Technologies, shows
         ("Mit KI, PDFs und APIs bei der Muster GmbH.", []),
         ("Den Rest mache ich i. d. R. schnell.", []),
         ("Im Moment lerne ich Moment.js.", []),
+        ("Ich baue eine CI/CD-Pipeline.", ["CI"]),
     ],
 )
 def test_the_technologies_in_a_text(text: str, found: list[str]) -> None:
@@ -39,9 +40,20 @@ def test_every_vue_is_the_same(fact: str, technology: str) -> None:
     assert shows(fact, technology)
 
 
-def test_one_llm_or_many() -> None:
-    assert shows("mit einem LLM", "LLMs")
-    assert shows("mit LLMs", "LLM")
+@pytest.mark.parametrize(
+    ("fact", "technology"),
+    [
+        ("mit einem LLM", "LLMs"),
+        ("mit LLMs", "LLM"),
+        ("mit einem Sprachmodell", "LLM"),
+        ("mit KI-Sprachmodellen", "LLMs"),
+        ("mit CI", "CI/CD"),
+        ("(GitLab CI, Docker)", "CI/CD"),
+        ("mit CI/CD", "CI"),
+    ],
+)
+def test_two_names_for_the_same(fact: str, technology: str) -> None:
+    assert shows(fact, technology)
 
 
 @pytest.mark.parametrize(

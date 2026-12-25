@@ -75,7 +75,10 @@ class _Comparison:
         }
         self._employers = {f.place for f in self._facts.values() if f.kind == "work"}
         self._company = short_name(inputs.job.employer)
-        self._technologies = Technologies(me.facts.values(), inputs.profile.skills)
+        skills = inputs.profile.skills
+        # Like a fact, but without a place. So it never shows where or how long.
+        self._skills = _Fact("", ", ".join(skills), kind="skills", place="skills")
+        self._technologies = Technologies(me.facts.values(), skills)
         self._today = today
 
     def problems(self, paragraph: Paragraph, *, is_first: bool) -> Iterator[str]:
@@ -116,7 +119,9 @@ class _Comparison:
 
     def _more_than_a_part(self, sentence: str, facts: Sequence[_Fact]) -> Iterator[str]:
         """You developed it with others, but it sounds as if you did it alone."""
-        if employers := self._employers_in(sentence):
+        if _OWN_PROJECT.search(sentence):
+            facts = [fact for fact in facts if fact.kind == "own_project"]
+        elif employers := self._employers_in(sentence):
             facts = [fact for fact in facts if fact.place in employers]
         together = [f.fact_id for f in facts if "mitentwickelt" in f.text.casefold()]
         alone = any(_ALONE.search(fact.text) for fact in facts)
@@ -139,7 +144,8 @@ class _Comparison:
             # But not if it says where, when or how long you worked with it.
             if employers or _YEAR.search(sentence) or lengths(sentence):
                 return same_places, same_places
-            return _Source("any fact", [*self._facts.values()]), same_places
+            anything = [*self._facts.values(), self._skills]
+            return _Source("any fact or skill", anything), same_places
         if len(employers) == 1 and not _starts_elsewhere(sentence, *employers):
             # "Bei A habe ich mit MySQL gearbeitet" is false if only B has MySQL.
             places = [*employers]
@@ -163,24 +169,59 @@ class _Comparison:
             if not any(shows(fact.text, technology) for fact in for_technologies.facts):
                 yield f"{technology} is not in {for_technologies.name}"
 
-        jobs = [fact for fact in for_numbers.facts if fact.kind == "work"]
-        if is_first and not technologies and not self._employers_in(sentence):
-            # "vier Jahre Berufserfahrung" is the time of all your jobs, even if the
-            # paragraph names only one of them. "vier Jahre mit Vue" is not.
-            jobs = [fact for fact in self._facts.values() if fact.kind == "work"]
-        shown_lengths = lengths_shown(
-            [fact.text for fact in for_numbers.facts],
-            [fact.text for fact in jobs],
-            self._today,
+        for_lengths = self._for_lengths(
+            sentence, technologies, for_numbers, is_first=is_first
         )
-        for words, length in lengths(text).items():
-            if length not in shown_lengths:
-                yield f'"{words}" doesn\'t follow from {for_numbers.name}'
+        for about, source in for_lengths.items():
+            shown_lengths = lengths_shown(
+                [fact.text for fact in source.facts],
+                [fact.text for fact in source.facts if fact.kind == "work"],
+                self._today,
+            )
+            for words, length in lengths(text).items():
+                if length not in shown_lengths:
+                    yield f'"{words}"{about} doesn\'t follow from {source.name}'
 
         shown_numbers = {n for fact in for_numbers.facts for n in numbers(fact.text)}
         for number in numbers(rest):
             if number not in shown_numbers:
                 yield f"the number {number} is not in {for_numbers.name}"
+
+    def _for_lengths(
+        self,
+        sentence: str,
+        technologies: Sequence[str],
+        for_numbers: _Source,
+        *,
+        is_first: bool,
+    ) -> dict[str, _Source]:
+        """What has to show a length of time. The key says what the time is about.
+
+        "vier Jahre mit Python" is false if you spent them in a job without Python. So
+        for each technology only the places count that have it, unless the sentence
+        itself names its place.
+        """
+        if self._employers_in(sentence):
+            return {"": for_numbers}
+        by_technology = {}
+        for technology in technologies:
+            # Not the education, because its names are often schools: "ein Bachelor
+            # von der FHX".
+            places = dict.fromkeys(
+                fact.place
+                for fact in for_numbers.facts
+                if fact.kind != "education" and shows(fact.text, technology)
+            )
+            if places:
+                by_technology[f" with {technology}"] = self._of([*places])
+        if by_technology and not _OWN_PROJECT.search(sentence):
+            return by_technology
+        if is_first and not by_technology:
+            # "vier Jahre Berufserfahrung" is the time of all your jobs, even if the
+            # paragraph names only one of them.
+            jobs = [fact for fact in self._facts.values() if fact.kind == "work"]
+            return {"": _Source(for_numbers.name, [*for_numbers.facts, *jobs])}
+        return {"": for_numbers}
 
     def _of(self, places: Sequence[str]) -> _Source:
         """Their facts, and those without an employer that name one of them."""

@@ -18,11 +18,12 @@ _WELL_KNOWN = frozenset(
     Terraform Vite Vitest Vue Vuetify Vuex Webpack Windows
     """.split()
 )
-# These are spelled like one, but they don't say what you can do. And without its
-# ".js", "Moment.js" would be found in "im Moment".
+# These are spelled like one, but they don't say what you can do. Two are here for
+# another reason: without its ".js", "Moment.js" would be found in "im Moment", and
+# from "CI/CD" the "CI" is enough.
 _GENERAL = frozenset(
     """
-    AG AI API APIs B2B B2C CV DevTools eG EU FH GbR gGmbH GmbH HR IHK IT KG KGaA KI
+    AG AI API APIs B2B B2C CD CV DevTools eG EU FH GbR gGmbH GmbH HR IHK IT KG KGaA KI
     KMU LLC mbH Moment.js OHG PC PDF PDFs SaaS SE TH TU UG UI USA UX
     """.split()
 )
@@ -57,8 +58,14 @@ class Technologies:
 
 
 def shows(fact: str, technology: str) -> bool:
-    name = phrase_pattern(_one_spelling(technology))
-    return name.search(normalize(_one_spelling(fact))) is not None
+    name = phrase_pattern(_one_name(technology))
+    return name.search(normalize(_one_name(fact))) is not None
+
+
+def _one_name(text: str) -> str:
+    """Because an ad says "LLM" and "CI/CD", and a fact "Sprachmodell" and "CI"."""
+    text = re.sub(r"\bSprachmodell(?:e|en|s)?\b", "LLM", text)
+    return _one_spelling(text.replace("CI/CD", "CI"))
 
 
 def _in_brackets(fact: str) -> Iterator[str]:
