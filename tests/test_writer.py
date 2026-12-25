@@ -3,6 +3,7 @@ from dataclasses import replace
 import pytest
 
 from cover_letter_agent.inputs.job import Job
+from cover_letter_agent.inputs.me import Place
 from cover_letter_agent.writer import FakeWriter, LetterRequest
 
 pytestmark = pytest.mark.anyio
@@ -17,6 +18,10 @@ REQUEST = LetterRequest(
     skills=("Vue 3", "TypeScript", "Node.js", "Git"),
     languages=(),
     facts={"F1": "Ich habe für Werkstätten entwickelt.", "F2": "Ich lerne Rust."},
+    places={
+        "F1": Place(kind="work", employer="Muster Web GmbH"),
+        "F2": Place(kind="own_project"),
+    },
     comment="",
 )
 LETTER = """\

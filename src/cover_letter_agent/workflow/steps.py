@@ -26,6 +26,7 @@ class LetterSteps:
             skills=inputs.profile.skills,
             languages=inputs.profile.languages,
             facts=inputs.me.facts,
+            places=inputs.me.places,
             comment=state["comment"],
         )
         text = await self._writer.write(request)

@@ -6,6 +6,7 @@ from typing import Protocol
 from job_match_agent.profile import Language
 
 from cover_letter_agent.inputs.job import Job
+from cover_letter_agent.inputs.me import Place
 
 
 @dataclass(frozen=True)
@@ -16,6 +17,7 @@ class LetterRequest:
     skills: tuple[str, ...]
     languages: tuple[Language, ...]
     facts: dict[str, str]  # by ID: F1, F2, ...
+    places: dict[str, Place]  # by the same IDs, but empty for an old run
     comment: str  # what to change, empty for the first draft
 
 

@@ -1,8 +1,10 @@
 """``me.toml``: your contact details and your facts."""
 
 import tomllib
+from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from job_match_agent.schema import compact_errors
 from pydantic import (
@@ -12,6 +14,8 @@ from pydantic import (
     Field,
     StringConstraints,
     ValidationError,
+    ValidatorFunctionWrapHandler,
+    WrapValidator,
 )
 from pydantic_core import PydanticCustomError
 
@@ -48,13 +52,77 @@ class Contact(_Table):
     phone: ContactText
 
 
+class Place(_Table):
+    """Where a fact happened, so that no letter puts it at the wrong employer."""
+
+    kind: Literal["work", "own_project", "education"]
+    employer: str = ""  # only for work
+
+
 class Me(_Table):
+    """What a run saves. The file itself has the shape of ``_MeFile``."""
+
     contact: Contact
     facts: dict[FactId, Fact] = Field(min_length=1, max_length=30)
+    places: dict[str, Place] = {}  # by fact ID, empty in a run from before this field
+
+
+class _FactTables(_Table, str_strip_whitespace=False):
+    """The tables under ``[facts]``. ``Me`` checks the IDs and the texts in them.
+
+    Spaces stay here. Without them, the employers "X" and "X " would be the same
+    key, and Pydantic would drop the facts of the first one without an error.
+    """
+
+    # By employer. The pattern: a name can't be empty.
+    work: dict[Annotated[str, StringConstraints(pattern=r"\S")], dict[str, str]] = {}
+    own_projects: dict[str, str] = {}
+    education: dict[str, str] = {}
+
+    def by_place(self) -> Iterator[tuple[Place, dict[str, str]]]:
+        for employer, facts in self.work.items():
+            yield Place(kind="work", employer=employer), facts
+        yield Place(kind="own_project"), self.own_projects
+        yield Place(kind="education"), self.education
+
+
+def _under_a_place(tables: object, check: ValidatorFunctionWrapHandler) -> object:
+    """One message for every mistake, because Pydantic's own can name an employer."""
+    try:
+        return check(tables)
+    except ValidationError:
+        raise PydanticCustomError(
+            "no_place",
+            'each fact must be a text under [facts.work."EMPLOYER"], '
+            "[facts.own_projects] or [facts.education]",
+        ) from None
+
+
+def _each_id_once(tables: _FactTables) -> _FactTables:
+    """TOML itself only finds an ID that is twice in the same table."""
+    counts = Counter(fact_id for _, facts in tables.by_place() for fact_id in facts)
+    twice = [fact_id for fact_id, count in counts.items() if count > 1]
+    if twice:
+        raise PydanticCustomError(
+            "id_twice", "there twice: {ids}", {"ids": ", ".join(twice)}
+        )
+    return tables
+
+
+class _MeFile(_Table):
+    """``me.toml`` as you write it: each fact stands under its place."""
+
+    contact: Contact
+    facts: Annotated[
+        _FactTables, WrapValidator(_under_a_place), AfterValidator(_each_id_once)
+    ]
 
 
 class MeError(Exception):
-    """``me.toml`` can't be used. The message never holds a value from the file."""
+    """``me.toml`` can't be used.
+
+    The message never holds a value from the file or the name of an employer.
+    """
 
 
 def load_me(file: Path) -> Me:
@@ -71,8 +139,28 @@ def load_me(file: Path) -> Me:
     except UnicodeDecodeError:
         raise MeError(f"{file}: not a UTF-8 text file") from None
     try:
-        return Me.model_validate(tomllib.loads(text))
+        return _to_me(_MeFile.model_validate(tomllib.loads(text)))
     except tomllib.TOMLDecodeError as exc:
-        raise MeError(f"{file}: {exc}") from None
+        raise MeError(f"{file}: {_syntax_error(exc)}") from None
     except ValidationError as exc:
         raise MeError(f"{file}: {compact_errors(exc)}") from None
+
+
+def _to_me(content: _MeFile) -> Me:
+    """Raises ``ValidationError`` for a wrong ID or text."""
+    facts: dict[str, str] = {}
+    places: dict[str, Place] = {}
+    for place, table in content.facts.by_place():
+        facts |= table
+        places |= dict.fromkeys(table, place)
+    return Me(contact=content.contact, facts=facts, places=places)
+
+
+def _syntax_error(exc: tomllib.TOMLDecodeError) -> str:
+    """Python's text, but not if it can quote the name of a table: an employer."""
+    # All of these mean that a name is there twice.
+    if exc.msg.startswith(("Cannot", "Duplicate")):
+        problem = "this key or table is there twice"
+    else:
+        problem = exc.msg
+    return f"{problem} (at line {exc.lineno}, column {exc.colno})"

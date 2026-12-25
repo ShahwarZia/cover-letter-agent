@@ -14,7 +14,8 @@ from pydantic import ValidationError
 from cover_letter_agent.export import with_contact
 from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.inputs.load import Inputs, load_sample
-from cover_letter_agent.inputs.me import MeError
+from cover_letter_agent.inputs.me import Me, MeError, Place
+from cover_letter_agent.workflow.graph import build_graph
 from cover_letter_agent.workflow.runs import (
     Letter,
     LetterRuns,
@@ -25,7 +26,8 @@ from cover_letter_agent.workflow.runs import (
     UnknownRunError,
     open_runs,
 )
-from cover_letter_agent.workflow.state import Decision
+from cover_letter_agent.workflow.state import Decision, new_state
+from cover_letter_agent.workflow.steps import LetterSteps
 from cover_letter_agent.writer import FakeWriter, LetterRequest, Writer, WriterError
 
 pytestmark = pytest.mark.anyio
@@ -148,6 +150,7 @@ async def test_the_writer_gets_the_saved_inputs_without_the_contact_details(
         skills=SAMPLE.profile.skills,
         languages=SAMPLE.profile.languages,
         facts=SAMPLE.me.facts,
+        places=SAMPLE.me.places,
         comment="",
     )
     assert writer.requests == [first, replace(first, comment="Bitte kürzer.")]
@@ -155,11 +158,35 @@ async def test_the_writer_gets_the_saved_inputs_without_the_contact_details(
         assert value not in repr(writer.requests)
 
 
+async def test_a_run_saved_before_facts_had_a_place_still_works(
+    db: Path, letters: Path
+) -> None:
+    old = new_state("old", SAMPLE)
+    me = old["inputs"]["me"]
+    assert isinstance(me, dict)
+    del me["places"]
+    db.parent.mkdir()
+    async with AsyncSqliteSaver.from_conn_string(str(db)) as saver:
+        graph = build_graph(LetterSteps(FakeWriter(), letters), saver)
+        await graph.ainvoke(old, {"configurable": {"thread_id": "old"}}, version="v2")
+
+    writer = RecordingWriter()
+    async with _open_runs(db, letters, writer) as runs:
+        await runs.decide("old", SEND_BACK)
+        exported = await runs.decide("old", APPROVE)
+    [request] = writer.requests
+    assert request.facts == SAMPLE.me.facts
+    assert request.places == {}
+    assert exported.status == "exported"
+
+
 def _my_new_files(inputs: Inputs) -> Inputs:
     """The job ad as it was, a new skill, a new fact and a new phone number."""
     contact = inputs.me.contact.model_copy(update={"phone": "030 23125999"})
-    me = inputs.me.model_copy(
-        update={"contact": contact, "facts": {"F1": "Ich lerne Rust."}}
+    me = Me(
+        contact=contact,
+        facts={"F1": "Ich lerne Rust."},
+        places={"F1": Place(kind="own_project")},
     )
     profile = inputs.profile.model_copy(update={"skills": ("Rust",)})
     return Inputs(job=inputs.job, profile=profile, me=me)
@@ -185,6 +212,7 @@ async def test_a_retry_uses_the_files_that_the_failed_decision_loaded(
     assert request.job == SAMPLE.job
     assert request.skills == ("Rust",)
     assert request.facts == {"F1": "Ich lerne Rust."}
+    assert request.places == {"F1": Place(kind="own_project")}
     assert exported.changed == ()
     assert "030 23125999" in Path(exported.path).read_text(encoding="utf-8")
 
