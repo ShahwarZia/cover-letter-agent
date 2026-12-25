@@ -22,6 +22,12 @@ _OWN_PROJECT = re.compile(
     r"\beigen(?!tlich|ständig|verantwort|schaft|initiativ)|\bprivat|freizeit",
     re.IGNORECASE,
 )
+# "im Studium" and "aus meiner Bachelorarbeit". But "einen Bachelor" is no place.
+_IN_MY_STUDIES = re.compile(
+    r"\b(?:im|in|aus|während)(?: (?:de|m?eine)[rms])? "
+    r"\w*(?:studi|bachelor|master|ausbildung)",
+    re.IGNORECASE,
+)
 _DEVELOPED = re.compile(r"\bentwickelte?\b", re.IGNORECASE)  # not "mitentwickelt"
 _TOGETHER = re.compile(
     r"\b(?:wir|\w*teams?|gemeinsam|zusammen|kolleg\w*)\b", re.IGNORECASE
@@ -169,10 +175,10 @@ class _Comparison:
             if not any(shows(fact.text, technology) for fact in for_technologies.facts):
                 yield f"{technology} is not in {for_technologies.name}"
 
-        for_lengths = self._for_lengths(
+        for_times = self._for_times(
             sentence, technologies, for_numbers, is_first=is_first
         )
-        for about, source in for_lengths.items():
+        for about, source in for_times.items():
             shown_lengths = lengths_shown(
                 [fact.text for fact in source.facts],
                 [fact.text for fact in source.facts if fact.kind == "work"],
@@ -182,12 +188,15 @@ class _Comparison:
                 if length not in shown_lengths:
                     yield f'"{words}"{about} doesn\'t follow from {source.name}'
 
-        shown_numbers = {n for fact in for_numbers.facts for n in numbers(fact.text)}
         for number in numbers(rest):
-            if number not in shown_numbers:
+            if not _has_number(for_numbers, number):
                 yield f"the number {number} is not in {for_numbers.name}"
+            elif _YEAR.fullmatch(number):
+                for about, source in for_times.items():
+                    if not _has_number(source, number):
+                        yield f"the number {number}{about} is not in {source.name}"
 
-    def _for_lengths(
+    def _for_times(
         self,
         sentence: str,
         technologies: Sequence[str],
@@ -195,25 +204,19 @@ class _Comparison:
         *,
         is_first: bool,
     ) -> dict[str, _Source]:
-        """What has to show a length of time. The key says what the time is about.
+        """What has to show a year or a length of time. The key says what it is about.
 
-        "vier Jahre mit Python" is false if you spent them in a job without Python. So
-        for each technology only the places count that have it, unless the sentence
-        itself names its place.
+        "vier Jahre mit Python" and "seit 2020 mit Python" are false if you spent this
+        time in a job without Python. So for each technology only the places count that
+        have it, unless the sentence itself names its place.
         """
         if self._employers_in(sentence):
             return {"": for_numbers}
-        by_technology = {}
-        for technology in technologies:
-            # Not the education, because its names are often schools: "ein Bachelor
-            # von der FHX".
-            places = dict.fromkeys(
-                fact.place
-                for fact in for_numbers.facts
-                if fact.kind != "education" and shows(fact.text, technology)
-            )
-            if places:
-                by_technology[f" with {technology}"] = self._of([*places])
+        by_technology = {
+            f" with {technology}": self._of(places)
+            for technology in technologies
+            if (places := self._places_with(technology, sentence, for_numbers.facts))
+        }
         if by_technology and not _OWN_PROJECT.search(sentence):
             return by_technology
         if is_first and not by_technology:
@@ -222,6 +225,22 @@ class _Comparison:
             jobs = [fact for fact in self._facts.values() if fact.kind == "work"]
             return {"": _Source(for_numbers.name, [*for_numbers.facts, *jobs])}
         return {"": for_numbers}
+
+    def _places_with(
+        self, technology: str, sentence: str, facts: Sequence[_Fact]
+    ) -> list[str]:
+        """Where you used it. Empty if the sentence says that it was in your studies.
+
+        The studies count only if you used it nowhere else, and only if it is surely a
+        technology. In "ein Bachelor von der FHX" it is a school.
+        """
+        places = [*dict.fromkeys(f.place for f in facts if shows(f.text, technology))]
+        if "education" in places:
+            if _IN_MY_STUDIES.search(sentence):
+                return []
+            if len(places) > 1 or not self._technologies.is_sure(technology):
+                places.remove("education")
+        return places
 
     def _of(self, places: Sequence[str]) -> _Source:
         """Their facts, and those without an employer that name one of them."""
@@ -249,6 +268,10 @@ def _to_fact(fact_id: str, text: str, place: Place | None) -> _Fact:
     else:
         name = "own projects" if place.kind == "own_project" else place.kind
     return _Fact(fact_id, text, place.kind, name)
+
+
+def _has_number(source: _Source, number: str) -> bool:
+    return any(number in numbers(fact.text) for fact in source.facts)
 
 
 def _starts_elsewhere(sentence: str, employer: str) -> bool:

@@ -29,6 +29,19 @@ def test_my_facts_and_skills_name_technologies_too() -> None:
     assert found == ["Fluid", "Keycloak", "SQL Server", "Docker"]
 
 
+@pytest.mark.parametrize(
+    ("name", "is_sure"),
+    [("Python", True), ("VueJS", True), ("PHP", True), ("FHX", False)],
+)
+def test_a_name_in_capitals_can_also_be_a_school(name: str, is_sure: bool) -> None:
+    """Unless it is a skill, like PHP here."""
+    technologies = Technologies(
+        ["Ich habe an der FHX studiert (FHX, Python)."], ["PHP"]
+    )
+    assert technologies.take_out(name)[0] == [name]
+    assert technologies.is_sure(name) == is_sure
+
+
 def test_a_version_is_no_number_of_the_text_but_a_year_is() -> None:
     _, rest = Technologies([], []).take_out("Mit Vue 3 und Python 2023 für 40 Kunden")
     assert rest.split() == ["Mit", "und", "2023", "für", "40", "Kunden"]

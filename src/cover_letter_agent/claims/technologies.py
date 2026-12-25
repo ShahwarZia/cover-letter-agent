@@ -39,7 +39,12 @@ class Technologies:
 
     def __init__(self, facts: Iterable[str], skills: Iterable[str]) -> None:
         in_brackets = (name for fact in facts for name in _in_brackets(fact))
-        self._known = {*_WELL_KNOWN, *skills, *in_brackets} - _GENERAL
+        self._sure = {*_WELL_KNOWN, *skills}
+        self._known = {*self._sure, *in_brackets} - _GENERAL
+
+    def is_sure(self, name: str) -> bool:
+        """Otherwise it is only spelled like one, and "FHX" can also be a school."""
+        return any(shows(known, name) for known in self._sure)
 
     def take_out(self, text: str) -> tuple[list[str], str]:
         """The names without a version, and the text without the names.

@@ -135,6 +135,7 @@ def test_a_false_claim(facts: str, text: str, problem: str) -> None:
         ("F2", "Von 2021 bis 2023 habe ich mit Vue.js an einem Planer gearbeitet."),
         ("F2", "Im Team haben wir einen Planer für 40 Büros entwickelt."),
         ("F2 F3", "Den Planer habe ich mitentwickelt, den Shop habe ich entwickelt."),
+        ("F2 F3", "Erst kam ein Planer für 40 Büros, danach ein Shop mit MySQL."),
         ("F2 F7", "In einem eigenen Projekt habe ich einen Bot entwickelt."),
         ("F7", "Privat baue ich einen Bot mit einem LLM und mit CI/CD."),
         ("F2 F4", "Bei Muster Web gab es NestJS, in einem eigenen Projekt auch RAG."),
@@ -222,15 +223,26 @@ TWO_JOBS = _inputs(
 
 
 @pytest.mark.parametrize(
-    "text",
+    ("text", "problem"),
     [
-        "Ich habe vier Jahre Erfahrung mit Python.",
-        "Ich habe vier Jahre Erfahrung mit Vue und Python.",
+        (
+            "Ich habe vier Jahre Erfahrung mit Python.",
+            '"vier Jahre" with Python doesn\'t follow from any fact of BSA',
+        ),
+        (
+            "Ich habe vier Jahre Erfahrung mit Vue und Python.",
+            '"vier Jahre" with Python doesn\'t follow from any fact of BSA',
+        ),
+        (
+            "Seit 2020 arbeite ich mit Python.",
+            "the number 2020 with Python is not in any fact of BSA",
+        ),
     ],
 )
-def test_a_time_with_a_technology_counts_only_where_i_used_it(text: str) -> None:
+def test_a_time_with_a_technology_counts_only_where_i_used_it(
+    text: str, problem: str
+) -> None:
     paragraph = _paragraph("F1 F2 F3", text)
-    problem = '"vier Jahre" with Python doesn\'t follow from any fact of BSA'
     assert _problems(paragraph, paragraph, inputs=TWO_JOBS) == [
         f"paragraph 1: {problem}",
         f"paragraph 2: {problem}",
@@ -245,11 +257,63 @@ def test_a_time_with_a_technology_counts_only_where_i_used_it(text: str) -> None
         "Erst war ich vier Jahre bei Muster Web, dann bei BSA, wo es Python gab.",
         "Ich war vier Jahre angestellt, und in eigenen Projekten nutze ich Python.",
         "Ich habe fünf Jahre studiert.",
+        "Seit 2020 arbeite ich mit Vue.",
+        "Seit 2020 war ich bei Muster Web, dann bei BSA, wo es Python gab.",
+        "Seit 2020 bin ich angestellt, und in eigenen Projekten nutze ich Python.",
+        "Seit 2020 bin ich Entwicklerin, und im Studium habe ich Python gelernt.",
     ],
 )
 def test_a_true_time_next_to_a_technology(text: str) -> None:
     paragraph = _paragraph("F1 F2 F3", text)
     assert _problems(paragraph, paragraph, inputs=TWO_JOBS) == []
+
+
+# Python and PHP only in the studies. PHP is also a skill.
+STUDIES = _inputs(
+    {
+        "F1": (WEB, "Von Januar 2020 bis Dezember 2023 war ich Entwicklerin (Vue 3)."),
+        "F2": (EDUCATION, "An der FHX habe ich mit Python und PHP gearbeitet."),
+    },
+    "PHP",
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        (
+            "Ich habe vier Jahre Erfahrung mit Python.",
+            '"vier Jahre" with Python doesn\'t follow from any fact of education',
+        ),
+        (
+            "Ich habe vier Jahre Erfahrung mit PHP und einen Bachelor.",
+            '"vier Jahre" with PHP doesn\'t follow from any fact of education',
+        ),
+        (
+            "Seit 2020 arbeite ich mit Python.",
+            "the number 2020 with Python is not in any fact of education",
+        ),
+    ],
+)
+def test_a_technology_from_my_studies_shows_no_time_in_a_job(
+    text: str, problem: str
+) -> None:
+    paragraph = _paragraph("F1 F2", text)
+    assert _problems(paragraph, inputs=STUDIES) == [f"paragraph 1: {problem}"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Ich habe vier Jahre Berufserfahrung und einen Bachelor von der FHX.",
+        "Ich habe vier Jahre Berufserfahrung und im Studium Python gelernt.",
+        "Seit 2020 bin ich Entwicklerin, und PHP kenne ich aus meiner Bachelorarbeit.",
+        "Seit 2020 bin ich Entwicklerin. Während des Masters 2020 gab es auch Python.",
+        "In einer Ausbildung lernte ich Python, und seit 2020 bin ich Entwicklerin.",
+    ],
+)
+def test_but_not_if_it_is_a_school_or_the_sentence_names_the_studies(text: str) -> None:
+    assert _problems(_paragraph("F1 F2", text), inputs=STUDIES) == []
 
 
 def test_each_problem_is_there_once() -> None:
