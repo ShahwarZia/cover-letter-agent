@@ -24,6 +24,13 @@ F3 = "Ich habe eine App für Rezepte gebaut."
 [facts.education]
 F4 = "Ich habe einen Bachelor in Medieninformatik."
 """
+CONTACT = Contact(
+    name="Mara Beispiel",
+    street="Musterweg 1",
+    city="10115 Berlin",
+    email="mara.beispiel@example.org",
+    phone="030 23125001",
+)
 
 
 @pytest.fixture
@@ -48,13 +55,7 @@ def test_a_file_from_a_windows_editor(file: Path) -> None:
     file.write_bytes(b"\xef\xbb\xbf" + text.replace("\n", "\r\n").encode())
 
     assert load_me(file) == Me(
-        contact=Contact(
-            name="Mara Beispiel",
-            street="Musterweg 1",
-            city="10115 Berlin",
-            email="mara.beispiel@example.org",
-            phone="030 23125001",
-        ),
+        contact=CONTACT,
         facts={
             "F1": "Ich habe drei Jahre mit Vue 3 gearbeitet.",
             "F2": "Ich habe für Werkstätten entwickelt.",
@@ -68,6 +69,29 @@ def test_a_file_from_a_windows_editor(file: Path) -> None:
             "F4": Place(kind="education"),
         },
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "fields"),
+    [
+        ("Mit freundlichen Grüßen\n\nMara\nBeispiel", ["name"]),
+        ("MUSTERWEG 1, 10115  Berlin", ["street", "city"]),
+        ("Schreiben Sie an Mara.Beispiel@example.org.", ["email"]),
+        ("Meine Nummer ist 030 23125001.", ["phone"]),
+        ("Meine Nummer ist 030/231 25-001.", ["phone"]),
+        ("Meine Nummer ist +49 30 23125001.", ["phone"]),
+        ("Seit 2022 wohne ich in Berlin, nicht weit vom Musterweg 12.", []),
+    ],
+)
+def test_contact_details_are_found_however_they_are_written(
+    text: str, fields: list[str]
+) -> None:
+    assert CONTACT.found_in(text) == fields
+
+
+def test_a_phone_without_a_number_is_not_in_every_text() -> None:
+    contact = CONTACT.model_copy(update={"phone": "auf Anfrage"})
+    assert contact.found_in("Seit 2022 baue ich Webanwendungen.") == []
 
 
 def test_a_space_in_the_name_of_an_employer_loses_no_fact(file: Path) -> None:

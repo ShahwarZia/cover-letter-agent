@@ -1,6 +1,6 @@
 """Saved runs: start, show, decide on, retry or discard one, and list the open ones."""
 
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Iterable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +15,7 @@ from langsmith import tracing_context
 from cover_letter_agent.export import ExportError
 from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.inputs.load import Inputs
+from cover_letter_agent.inputs.me import Contact
 from cover_letter_agent.workflow.graph import LetterGraph, build_graph
 from cover_letter_agent.workflow.state import (
     Answer,
@@ -23,7 +24,7 @@ from cover_letter_agent.workflow.state import (
     new_state,
 )
 from cover_letter_agent.workflow.steps import LetterSteps
-from cover_letter_agent.writer import Writer, WriterError
+from cover_letter_agent.writer.types import Paragraph, PickWriter, WriterError
 
 # failed: a step ended with an error.
 # unfinished: no error, so the process was killed or still runs in another window.
@@ -45,6 +46,9 @@ class Letter:
     text: str
     problems: tuple[str, ...]
     path: str  # of the exported file, empty before
+    # Both empty after an edit and for a run saved before a model wrote the letters:
+    paragraphs: tuple[Paragraph, ...] = ()  # with the facts of each
+    gaps: tuple[str, ...] = ()  # what the ad asks for and no fact shows
     changed: tuple[str, ...] = ()  # "profile", "me": changed at the last decision
     failed_step: str = ""  # "draft", "check" or "export", only if status is "failed"
 
@@ -73,6 +77,19 @@ class NoDecisionError(Exception):
         super().__init__(f"run {letter.run_id!r} {reason}")
 
 
+class ContactDetailsError(Exception):
+    """A send back would give your contact details to the model.
+
+    The message names the fields, never their values.
+    """
+
+    def __init__(self, where: str, fields: Iterable[str]) -> None:
+        super().__init__(
+            f"{where} holds your contact details ({', '.join(fields)}), and they must "
+            "not go to a model. Take them out first"
+        )
+
+
 class NothingToRetryError(Exception):
     def __init__(self, letter: Letter) -> None:
         super().__init__(
@@ -99,10 +116,15 @@ class LetterRuns:
     """Get one from ``open_runs``."""
 
     def __init__(
-        self, graph: LetterGraph, saver: AsyncSqliteSaver, refresh: Refresh
+        self,
+        graph: LetterGraph,
+        saver: AsyncSqliteSaver,
+        pick_writer: PickWriter,
+        refresh: Refresh,
     ) -> None:
         self._graph = graph
         self._saver = saver
+        self._pick_writer = pick_writer
         self._refresh = refresh
 
     async def start(self, inputs: Inputs) -> Letter:
@@ -120,7 +142,8 @@ class LetterRuns:
         if snapshot.created_at is None:
             raise UnknownRunError(run_id)
         # The first save of a run holds no values yet. If the process is killed
-        # right after it, that is all there is.
+        # right after it, that is all there is. And a run saved by older code
+        # lacks the fields that came later.
         state = new_state(run_id) | cast(LetterState, snapshot.values)
         inputs = state["inputs"]
         # Never show the saved error itself: after a bug its text can quote
@@ -143,6 +166,8 @@ class LetterRuns:
             text=state["text"],
             problems=tuple(state["problems"]),
             path=state["path"],
+            paragraphs=tuple(map(Paragraph.model_validate, state["paragraphs"])),
+            gaps=tuple(state["gaps"]),
             changed=tuple(state["changed"]),
             failed_step=failed_steps[0] if status == "failed" else "",
         )
@@ -155,7 +180,9 @@ class LetterRuns:
         one.
 
         The run goes on with fresh inputs. If ``refresh`` raises an error, it
-        passes through, and nothing is saved: the run is as it was.
+        passes through, and nothing is saved: the run is as it was. The same goes
+        for the two checks of a send back: ``pick_writer`` can raise an error, and
+        contact details raise ``ContactDetailsError``.
 
         A failed run goes back to the review first, with its last letter.
         """
@@ -163,7 +190,15 @@ class LetterRuns:
         if not letter.takes_decision:
             raise NoDecisionError(letter)
         snapshot = await self._graph.aget_state(_config(run_id))
-        inputs = self._refresh(Inputs.model_validate(snapshot.values["inputs"]))
+        saved = Inputs.model_validate(snapshot.values["inputs"])
+        inputs = self._refresh(saved)
+        if decision.action == "send_back":
+            # Only for its error. The step picks the writer that it uses.
+            self._pick_writer(inputs.job)
+            # Also the older copy, because the letter can still hold an old address.
+            contacts = (inputs.me.contact, saved.me.contact)
+            _refuse_contact_details("the letter", letter.text, contacts)
+            _refuse_contact_details("your comment", decision.text, contacts)
         answer = Answer(**decision.model_dump(), inputs=inputs)
         if letter.status == "failed":
             await self._back_to_review(run_id)
@@ -245,9 +280,15 @@ class LetterRuns:
         return await self.get(run_id)
 
 
+def _refuse_contact_details(where: str, text: str, contacts: Sequence[Contact]) -> None:
+    fields = {field for contact in contacts for field in contact.found_in(text)}
+    if fields:
+        raise ContactDetailsError(where, sorted(fields))
+
+
 @asynccontextmanager
 async def open_runs(
-    db: Path, letters: Path, writer: Writer, refresh: Refresh
+    db: Path, letters: Path, pick_writer: PickWriter, refresh: Refresh
 ) -> AsyncGenerator[LetterRuns]:
     """Opens the file with the saved runs. A missing file is created.
 
@@ -258,8 +299,8 @@ async def open_runs(
     except OSError as exc:
         raise DataFolderError(str(exc)) from exc
     async with AsyncSqliteSaver.from_conn_string(str(db)) as saver:
-        graph = build_graph(LetterSteps(writer, letters), saver)
-        yield LetterRuns(graph, saver, refresh)
+        graph = build_graph(LetterSteps(pick_writer, letters), saver)
+        yield LetterRuns(graph, saver, pick_writer, refresh)
 
 
 def _config(run_id: str) -> RunnableConfig:

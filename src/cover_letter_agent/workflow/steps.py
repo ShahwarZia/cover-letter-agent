@@ -6,31 +6,38 @@ from langgraph.types import interrupt
 
 from cover_letter_agent.export import ExportError, with_contact
 from cover_letter_agent.inputs.load import Inputs
+from cover_letter_agent.letter import letter_text, only_paragraphs
 from cover_letter_agent.workflow.checks import find_problems
 from cover_letter_agent.workflow.state import Answer, LetterState
-from cover_letter_agent.writer import LetterRequest, Writer
+from cover_letter_agent.writer.types import LetterRequest, PickWriter
 
 
 class LetterSteps:
     """Each step returns only the fields it changes."""
 
-    def __init__(self, writer: Writer, letters: Path) -> None:
-        self._writer = writer
+    def __init__(self, pick_writer: PickWriter, letters: Path) -> None:
+        self._pick_writer = pick_writer
         self._letters = letters
 
     async def draft(self, state: LetterState) -> LetterState:
-        """Picks what the writer gets. The contact details stay here."""
+        """Picks the writer and what it gets. The contact details stay here."""
         inputs = Inputs.model_validate(state["inputs"])
         request = LetterRequest(
             job=inputs.job,
-            skills=inputs.profile.skills,
             languages=inputs.profile.languages,
             facts=inputs.me.facts,
             places=inputs.me.places,
+            previous=only_paragraphs(state["text"]),
             comment=state["comment"],
         )
-        text = await self._writer.write(request)
-        return {"text": text, "version": state["version"] + 1}
+        draft = await self._pick_writer(inputs.job).write(request)
+        saved = draft.model_dump(mode="json")
+        return {
+            "text": letter_text([paragraph.text for paragraph in draft.paragraphs]),
+            "paragraphs": saved["paragraphs"],
+            "gaps": saved["gaps"],
+            "version": state["version"] + 1,
+        }
 
     async def check(self, state: LetterState) -> LetterState:
         return {"problems": find_problems(state["text"])}
@@ -49,6 +56,8 @@ class LetterSteps:
         }
         if answer.action == "edit":
             update["text"] = answer.text
+            update["paragraphs"] = []
+            update["gaps"] = []
             update["version"] = state["version"] + 1
         elif answer.action == "send_back":
             update["comment"] = answer.text

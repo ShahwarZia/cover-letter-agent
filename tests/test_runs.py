@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from job_match_agent.profile import Language
 from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langsmith import tracing_context
@@ -15,8 +16,10 @@ from cover_letter_agent.export import with_contact
 from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.inputs.load import Inputs, load_sample
 from cover_letter_agent.inputs.me import Me, MeError, Place
+from cover_letter_agent.letter import letter_text, only_paragraphs
 from cover_letter_agent.workflow.graph import build_graph
 from cover_letter_agent.workflow.runs import (
+    ContactDetailsError,
     Letter,
     LetterRuns,
     NoDecisionError,
@@ -26,15 +29,29 @@ from cover_letter_agent.workflow.runs import (
     UnknownRunError,
     open_runs,
 )
-from cover_letter_agent.workflow.state import Decision, new_state
+from cover_letter_agent.workflow.state import Decision, LetterState, new_state
 from cover_letter_agent.workflow.steps import LetterSteps
-from cover_letter_agent.writer import FakeWriter, LetterRequest, Writer, WriterError
+from cover_letter_agent.writer.fake import FakeWriter
+from cover_letter_agent.writer.types import (
+    Draft,
+    LetterRequest,
+    Paragraph,
+    Writer,
+    WriterError,
+)
 
 pytestmark = pytest.mark.anyio
 
 SAMPLE = load_sample()
 APPROVE = Decision(action="approve")
 SEND_BACK = Decision(action="send_back", text="Bitte kürzer.")
+DRAFT = Draft(
+    paragraphs=(
+        Paragraph(facts=("F1", "F3"), text="Seit 2022 baue ich Webanwendungen."),
+        Paragraph(facts=("F4",), text="Ich habe einen Bachelor."),
+    ),
+    gaps=("Kubernetes",),
+)
 
 
 class BrokenWriter:
@@ -43,14 +60,14 @@ class BrokenWriter:
     def __init__(self, error: Exception | None = None) -> None:
         self.error = error or RuntimeError("the writer broke")
 
-    async def write(self, request: LetterRequest) -> str:
+    async def write(self, request: LetterRequest) -> Draft:
         raise self.error
 
 
 class FailingWriter:
     """Gives no letter, as a hosted model that is overloaded."""
 
-    async def write(self, request: LetterRequest) -> str:
+    async def write(self, request: LetterRequest) -> Draft:
         raise WriterError("the model answered with HTTP 503")
 
 
@@ -60,7 +77,7 @@ class SlowWriter:
     def __init__(self) -> None:
         self.started = asyncio.Event()
 
-    async def write(self, request: LetterRequest) -> str:
+    async def write(self, request: LetterRequest) -> Draft:
         self.started.set()
         await asyncio.Event().wait()
         raise AssertionError("unreachable")  # pragma: no cover
@@ -70,9 +87,9 @@ class RecordingWriter:
     def __init__(self) -> None:
         self.requests: list[LetterRequest] = []
 
-    async def write(self, request: LetterRequest) -> str:
+    async def write(self, request: LetterRequest) -> Draft:
         self.requests.append(request)
-        return "Text"
+        return DRAFT
 
 
 class TracingWriter:
@@ -81,9 +98,9 @@ class TracingWriter:
     def __init__(self) -> None:
         self.tracing: list[object] = []
 
-    async def write(self, request: LetterRequest) -> str:
+    async def write(self, request: LetterRequest) -> Draft:
         self.tracing.append(tracing_is_enabled())
-        return "Text"
+        return DRAFT
 
 
 @pytest.fixture
@@ -104,8 +121,8 @@ def _same(inputs: Inputs) -> Inputs:
 def _open_runs(
     db: Path, letters: Path, writer: Writer, refresh: Refresh = _same
 ) -> AbstractAsyncContextManager[LetterRuns]:
-    """By default my files haven't changed."""
-    return open_runs(db, letters, writer, refresh)
+    """One writer for every job ad. By default my files haven't changed."""
+    return open_runs(db, letters, lambda job: writer, refresh)
 
 
 async def test_a_run_waits_in_its_file_until_it_is_approved(
@@ -134,6 +151,18 @@ async def test_a_run_waits_in_its_file_until_it_is_approved(
     assert b"job_match_agent" not in saved
 
 
+async def test_a_run_saves_the_letter_with_its_facts_and_its_gaps(
+    db: Path, letters: Path
+) -> None:
+    async with _open_runs(db, letters, RecordingWriter()) as runs:
+        letter = await runs.start(SAMPLE)
+    async with _open_runs(db, letters, BrokenWriter()) as runs:
+        assert await runs.get(letter.run_id) == letter
+    assert letter.text == letter_text([part.text for part in DRAFT.paragraphs])
+    assert letter.paragraphs == DRAFT.paragraphs
+    assert letter.gaps == DRAFT.gaps
+
+
 async def test_the_writer_gets_the_saved_inputs_without_the_contact_details(
     db: Path, letters: Path
 ) -> None:
@@ -147,49 +176,130 @@ async def test_the_writer_gets_the_saved_inputs_without_the_contact_details(
 
     first = LetterRequest(
         job=SAMPLE.job,
-        skills=SAMPLE.profile.skills,
         languages=SAMPLE.profile.languages,
         facts=SAMPLE.me.facts,
         places=SAMPLE.me.places,
+        previous="",
         comment="",
     )
-    assert writer.requests == [first, replace(first, comment="Bitte kürzer.")]
+    previous = "seit 2022 baue ich Webanwendungen.\n\nIch habe einen Bachelor."
+    second = replace(first, previous=previous, comment="Bitte kürzer.")
+    assert writer.requests == [first, second]
     for value in SAMPLE.me.contact.model_dump().values():
         assert value not in repr(writer.requests)
 
 
-async def test_a_run_saved_before_facts_had_a_place_still_works(
-    db: Path, letters: Path
-) -> None:
+class OldSteps(LetterSteps):
+    """From before a model wrote the letters: a draft was only a text."""
+
+    async def draft(self, state: LetterState) -> LetterState:
+        return {"text": "Alter Brief", "version": 1}
+
+
+async def test_a_run_saved_by_older_code_still_works(db: Path, letters: Path) -> None:
+    """It lacks every field that a run or ``me.toml`` got later."""
     old = new_state("old", SAMPLE)
     me = old["inputs"]["me"]
     assert isinstance(me, dict)
-    del me["places"]
+    del me["places"], old["paragraphs"], old["gaps"]
     db.parent.mkdir()
     async with AsyncSqliteSaver.from_conn_string(str(db)) as saver:
-        graph = build_graph(LetterSteps(FakeWriter(), letters), saver)
+        graph = build_graph(OldSteps(lambda job: FakeWriter(), letters), saver)
         await graph.ainvoke(old, {"configurable": {"thread_id": "old"}}, version="v2")
 
     writer = RecordingWriter()
     async with _open_runs(db, letters, writer) as runs:
-        await runs.decide("old", SEND_BACK)
+        [letter] = await runs.pending()
+        assert (letter.text, letter.paragraphs, letter.gaps) == ("Alter Brief", (), ())
+        sent_back = await runs.decide("old", SEND_BACK)
+        assert sent_back.paragraphs == DRAFT.paragraphs
         exported = await runs.decide("old", APPROVE)
     [request] = writer.requests
     assert request.facts == SAMPLE.me.facts
     assert request.places == {}
+    assert request.previous == "Alter Brief"
     assert exported.status == "exported"
 
 
 def _my_new_files(inputs: Inputs) -> Inputs:
-    """The job ad as it was, a new skill, a new fact and a new phone number."""
+    """The job ad as it was, a new language, a new fact and a new phone number."""
     contact = inputs.me.contact.model_copy(update={"phone": "030 23125999"})
     me = Me(
         contact=contact,
         facts={"F1": "Ich lerne Rust."},
         places={"F1": Place(kind="own_project")},
     )
-    profile = inputs.profile.model_copy(update={"skills": ("Rust",)})
+    spanish = Language(language="Spanisch", level="A2")
+    profile = inputs.profile.model_copy(update={"languages": (spanish,)})
     return Inputs(job=inputs.job, profile=profile, me=me)
+
+
+async def test_if_the_writer_is_not_ready_a_send_back_saves_nothing(
+    db: Path, letters: Path
+) -> None:
+    def not_ready(job: Job) -> Writer:
+        assert job == SAMPLE.job
+        raise RuntimeError("there is no .env")
+
+    async with _open_runs(db, letters, FakeWriter()) as runs:
+        letter = await runs.start(SAMPLE)
+    async with open_runs(db, letters, not_ready, _same) as runs:
+        with pytest.raises(RuntimeError, match="there is no .env"):
+            await runs.decide(letter.run_id, SEND_BACK)
+        assert await runs.get(letter.run_id) == letter
+        # The other two decisions need no writer.
+        await runs.decide(letter.run_id, Decision(action="edit", text="Mein Text"))
+        exported = await runs.decide(letter.run_id, APPROVE)
+    assert exported.status == "exported"
+
+
+@pytest.mark.parametrize(
+    ("text", "comment", "problem"),
+    [
+        pytest.param(
+            "Ich heiße Mara Beispiel, 10115 Berlin.",
+            "Bitte kürzer.",
+            "the letter holds your contact details (city, name)",
+            id="in-the-letter",
+        ),
+        pytest.param(
+            "Mein Text",
+            "Schreib auch meine Adresse: Musterweg 1.",
+            "your comment holds your contact details (street)",
+            id="in-the-comment",
+        ),
+        pytest.param(
+            "Meine Nummer: 030 23125001",
+            "Bitte kürzer.",
+            "the letter holds your contact details (phone)",
+            id="as-the-run-saved-it",
+        ),
+        pytest.param(
+            "Meine Nummer: 030 23125999",
+            "Bitte kürzer.",
+            "the letter holds your contact details (phone)",
+            id="as-it-is-now",
+        ),
+    ],
+)
+async def test_contact_details_are_never_sent_back(
+    text: str, comment: str, problem: str, db: Path, letters: Path
+) -> None:
+    async with _open_runs(db, letters, FakeWriter()) as runs:
+        letter = await runs.start(SAMPLE)
+        edit = Decision(action="edit", text=text)
+        letter = await runs.decide(letter.run_id, edit)
+
+    writer = RecordingWriter()
+    send_back = Decision(action="send_back", text=comment)
+    async with _open_runs(db, letters, writer, _my_new_files) as runs:
+        with pytest.raises(ContactDetailsError) as caught:
+            await runs.decide(letter.run_id, send_back)
+        assert await runs.get(letter.run_id) == letter
+    assert str(caught.value) == (
+        f"{problem}, and they must not go to a model. Take them out first"
+    )
+    assert writer.requests == []
 
 
 async def test_a_retry_uses_the_files_that_the_failed_decision_loaded(
@@ -210,7 +320,7 @@ async def test_a_retry_uses_the_files_that_the_failed_decision_loaded(
         exported = await runs.decide(letter.run_id, APPROVE)
     [request] = writer.requests
     assert request.job == SAMPLE.job
-    assert request.skills == ("Rust",)
+    assert request.languages == (Language(language="Spanisch", level="A2"),)
     assert request.facts == {"F1": "Ich lerne Rust."}
     assert request.places == {"F1": Place(kind="own_project")}
     assert exported.changed == ()
@@ -252,6 +362,7 @@ async def test_if_a_file_cannot_be_used_the_run_still_waits(
 async def test_an_edited_letter_waits_again_with_its_problems(
     db: Path, letters: Path
 ) -> None:
+    """It has no facts and no gaps any more, because the text is mine now."""
     my_text = "Wort " * 401
     async with _open_runs(db, letters, FakeWriter()) as runs:
         letter = await runs.start(SAMPLE)
@@ -264,6 +375,8 @@ async def test_an_edited_letter_waits_again_with_its_problems(
         text=my_text,
         problems=("401 words, more than the limit of 400",),
         path="",
+        paragraphs=(),
+        gaps=(),
     )
 
 
@@ -325,7 +438,9 @@ async def test_a_retry_after_a_failed_send_back_keeps_the_comment(
     async with _open_runs(db, letters, writer) as runs:
         retried = await runs.retry(letter.run_id)
     assert (retried.status, retried.version) == ("waiting", 2)
-    assert [request.comment for request in writer.requests] == ["Bitte kürzer."]
+    [request] = writer.requests
+    assert request.comment == "Bitte kürzer."
+    assert request.previous == only_paragraphs(letter.text)
     assert not letters.exists()
 
 
@@ -379,7 +494,9 @@ async def test_after_a_failed_send_back_the_last_letter_can_be_edited(
     async with _open_runs(db, letters, BrokenWriter()) as runs:
         edit = Decision(action="edit", text="Mein Text")
         edited = await runs.decide(sent_back.run_id, edit)
-    assert edited == replace(sent_back, version=2, text="Mein Text")
+    assert edited == replace(
+        sent_back, version=2, text="Mein Text", paragraphs=(), gaps=()
+    )
 
 
 async def test_a_letter_can_be_sent_back_again_after_a_failed_send_back(

@@ -6,6 +6,8 @@ from job_match_agent.output import clean
 from jobsuche_client import JobDetails, JobsucheError
 from pydantic import BaseModel, ConfigDict
 
+from cover_letter_agent.text import clean_lines
+
 MAX_TEXT_CHARS = 6_000  # as in job-match-mcp
 
 
@@ -41,7 +43,7 @@ async def load_job(ref: str, source: JobSource) -> Job:
         # Bad JSON, bad bytes and missing fields are all ValueErrors.
         raise JobError("the BA job board sent an answer that can't be read") from None
 
-    text = _clean_lines(details.description or "").strip()
+    text = clean_lines(details.description or "").strip()
     if not text:
         raise JobError(f"the job ad {ref!r} has no text")
     return Job(
@@ -58,8 +60,3 @@ def _no_ad(ref: str, status_code: int | None) -> str:
     if status_code == 404:
         return f"there is no job ad {ref!r}"
     return f"the BA job board answered with HTTP {status_code}"
-
-
-def _clean_lines(text: str) -> str:
-    """Line breaks stay, as ``\\n``. ``clean`` alone would turn them into spaces."""
-    return "\n".join(clean(line) for line in text.splitlines())

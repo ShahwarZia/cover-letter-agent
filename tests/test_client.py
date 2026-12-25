@@ -128,7 +128,7 @@ async def test_the_request_and_the_answer() -> None:
     ]
     assert result.message == AssistantMessage(content=LETTER)
     assert (result.prompt_tokens, result.output_tokens) == (700, 90)
-    assert service.reports == []
+    assert service.reports == ["asking first ..."]
 
 
 async def test_without_a_schema_the_answer_can_be_any_text() -> None:
@@ -175,7 +175,7 @@ async def test_the_next_model_takes_over(answer: httpx.Response, problem: str) -
     )
     assert result.message.content == LETTER
     assert service.asked == ["first", "second"]
-    assert service.reports == [f"first: {problem}, next: second"]
+    assert service.reports == ["asking first ...", f"first: {problem}, next: second"]
 
 
 async def test_a_model_that_never_answers_is_left_after_the_timeout(
@@ -197,7 +197,7 @@ async def test_a_model_that_never_answers_is_left_after_the_timeout(
         transport=httpx.MockTransport(answer),
     )
     await client.chat(MESSAGES)
-    assert reports == ["first: no answer within 0 s, next: second"]
+    assert reports[1:] == ["first: no answer within 0 s, next: second"]
 
 
 async def test_only_the_overloaded_models_are_asked_again(pauses: list[float]) -> None:
@@ -212,6 +212,7 @@ async def test_only_the_overloaded_models_are_asked_again(pauses: list[float]) -
     assert service.asked == ["a", "b", "c", "a", "c"]
     assert pauses == [10.0]
     assert service.reports == [
+        "asking a ...",
         "a: HTTP 503, next: b",
         "b: HTTP 404, next: c",
         "c: HTTP 429",
@@ -325,7 +326,10 @@ async def test_a_model_that_takes_no_schema_is_asked_without_it() -> None:
     client = service.client("first", "second")
     result = await client.chat(MESSAGES, response_format=SCHEMA)
     assert result.message.content == LETTER
-    assert service.reports == ["first: takes no JSON schema, once more without it"]
+    assert service.reports == [
+        "asking first ...",
+        "first: takes no JSON schema, once more without it",
+    ]
 
     # From now on it is asked without one at once.
     await client.chat(MESSAGES, response_format=SCHEMA)

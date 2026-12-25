@@ -48,7 +48,8 @@ class OpenAIChat:
     """``ChatModel`` for any service with an OpenAI-compatible API.
 
     Takes several models, because free ones are often overloaded. ``report`` gets
-    a line for each try that failed.
+    a line at the start and for each try that failed, so that you see which model
+    you are waiting for.
     """
 
     def __init__(
@@ -81,6 +82,7 @@ class OpenAIChat:
         if tools:
             raise ValueError("OpenAIChat takes no tools, because no writer needs them")
         models = self._models
+        self._report(f"asking {models[0]} ...")
         problems: dict[str, _NoAnswerError] = {}
         # Two rounds: all models, and after a pause the overloaded ones once more.
         for pause in (0.0, PAUSE):

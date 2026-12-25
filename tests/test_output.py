@@ -2,6 +2,47 @@ import pytest
 
 from cover_letter_agent.output import format_list, format_status
 from cover_letter_agent.workflow.runs import Letter
+from cover_letter_agent.writer.types import Paragraph
+
+WITH_FACTS = Paragraph(facts=("F13", "F15"), text="Text")
+WITHOUT_FACTS = Paragraph(facts=(), text="Text")
+
+
+@pytest.mark.parametrize(
+    ("paragraphs", "gaps", "lines"),
+    [
+        (
+            (WITH_FACTS, WITHOUT_FACTS),
+            ("NestJS", "React"),
+            "facts: paragraph 1: F13, F15 | paragraph 2: none\n"
+            "not in your facts: NestJS, React\n",
+        ),
+        (
+            (WITH_FACTS,),
+            (),
+            "facts: paragraph 1: F13, F15\nnot in your facts: nothing\n",
+        ),
+        ((), (), ""),  # the text is mine, or the run is an old one
+    ],
+)
+def test_a_review_shows_the_facts_and_the_gaps(
+    paragraphs: tuple[Paragraph, ...], gaps: tuple[str, ...], lines: str
+) -> None:
+    waiting = Letter(
+        run_id="abc",
+        job=None,
+        status="waiting",
+        version=1,
+        text="Text",
+        problems=(),
+        path="",
+        paragraphs=paragraphs,
+        gaps=gaps,
+    )
+    status = format_status(waiting)
+    assert status.startswith(
+        f"run abc, version 1: waiting for your decision\n{lines}problems: none\nnext:"
+    )
 
 
 @pytest.mark.parametrize(

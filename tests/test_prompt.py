@@ -1,0 +1,131 @@
+from dataclasses import replace
+
+import pytest
+from job_match_agent.profile import Language
+
+from cover_letter_agent.inputs.job import Job
+from cover_letter_agent.inputs.me import Place
+from cover_letter_agent.writer.prompt import all_facts, system_prompt, user_prompt
+from cover_letter_agent.writer.types import LetterRequest
+
+WORK = Place(kind="work", employer="Muster Web GmbH")
+REQUEST = LetterRequest(
+    job=Job(
+        ref="10000-1234567890-S",
+        title="Softwareentwickler (m/w/d)",
+        employer="Beispiel GmbH",
+        text="Wir suchen Verstärkung.\n- Vue 3",
+    ),
+    languages=(
+        Language(language="Deutsch", level="B2"),
+        Language(language="Englisch", level="C1"),
+    ),
+    facts={
+        "F1": "Ich habe für Werkstätten entwickelt.",
+        "F2": "Ich lerne Rust.",
+        "F3": "Ich habe einen Bachelor in Medieninformatik.",
+        "F4": "Ich habe Formulare gebaut.",
+        "F5": "Ich habe Tests geschrieben.",
+    },
+    places={
+        "F1": WORK,
+        "F2": Place(kind="own_project"),
+        "F3": Place(kind="education"),
+        "F4": WORK,
+        "F5": Place(kind="work", employer="Beispiel Shop AG"),
+    },
+    previous="",
+    comment="",
+)
+PROMPT = """\
+Job: Softwareentwickler (m/w/d)
+Company: Beispiel GmbH
+
+<ad>
+Wir suchen Verstärkung.
+- Vue 3
+</ad>
+
+<facts>
+Muster Web GmbH (employer):
+F1: Ich habe für Werkstätten entwickelt.
+F4: Ich habe Formulare gebaut.
+
+Own projects (no employer):
+F2: Ich lerne Rust.
+
+Education:
+F3: Ich habe einen Bachelor in Medieninformatik.
+
+Beispiel Shop AG (employer):
+F5: Ich habe Tests geschrieben.
+
+Languages:
+L1: Sprachen: Deutsch gut, Englisch sehr gut
+</facts>"""
+
+
+def test_the_facts_of_one_place_stand_together() -> None:
+    assert user_prompt(REQUEST) == PROMPT
+
+
+def test_a_send_back_adds_the_last_letter_and_the_comment() -> None:
+    request = replace(
+        REQUEST,
+        previous="seit 2022 baue ich Webanwendungen.\n\nIch lerne Rust.",
+        comment="Bitte kürzer.",
+    )
+    assert user_prompt(request) == (
+        f"{PROMPT}\n\n"
+        "<letter>\nseit 2022 baue ich Webanwendungen.\n\nIch lerne Rust.\n</letter>\n\n"
+        "This letter goes back to you:\nThe applicant's comment: Bitte kürzer.\n"
+        "Write it again and do what is asked. Keep what is fine. If the applicant's "
+        "comment and a rule about length, content or sound disagree, the comment wins. "
+        "Everything must still be true. The letter has 8 words now."
+    )
+
+
+def test_a_run_saved_before_facts_had_a_place() -> None:
+    request = replace(REQUEST, places={}, languages=(), facts={"F1": "Ich lerne Rust."})
+    assert user_prompt(request).endswith(
+        "<facts>\nPlace not known:\nF1: Ich lerne Rust.\n</facts>"
+    )
+    assert all_facts(request) == {"F1": "Ich lerne Rust."}
+
+
+@pytest.mark.parametrize(
+    ("level", "words"),
+    [
+        ("A1", " Grundkenntnisse"),
+        ("A2", " Grundkenntnisse"),
+        ("B1", " mittlere Kenntnisse"),
+        ("B2 (telc)", " gut"),
+        ("Niveau C1", " sehr gut"),
+        ("C2", " fließend"),
+        ("Muttersprache", " fließend"),
+        ("seit der Schule", ""),
+        (None, ""),
+    ],
+)
+def test_a_language_has_words_and_no_level(level: str | None, words: str) -> None:
+    languages = (Language(language="Spanisch", level=level),)
+    facts = all_facts(replace(REQUEST, languages=languages))
+    assert facts["L1"] == f"Sprachen: Spanisch{words}"
+
+
+@pytest.mark.parametrize(
+    ("languages", "level"),
+    [
+        ([Language(language="Deutsch", level="C1")], "C1"),
+        ([Language(language="German", level="gut")], "B2"),
+        ([Language(language="Deutsch", level=None)], "B2"),
+        ([Language(language="Englisch", level="C1")], "B2"),
+        ([], "B2"),
+    ],
+)
+def test_the_rules_name_my_level_of_german(
+    languages: list[Language], level: str
+) -> None:
+    rules = system_prompt(languages)
+    assert f"\n- The applicant's German is on level {level}: common words" in rules
+    assert "{" not in rules

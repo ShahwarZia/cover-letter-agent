@@ -1,11 +1,12 @@
 """``cover-letter``: draft a letter, review it, export it once it is approved.
 
-``cover-letter draft REF`` drafts a letter for a job ad of the BA, from your
-profile and your ``me.toml``. ``draft --sample`` uses a fictional person and ad
-instead. ``list`` shows the letters that are not exported yet and ``show RUN``
-prints a letter again. A review ends in one of three ways: ``approve RUN`` exports
-the letter, ``edit RUN FILE`` replaces it with your own text, and ``send-back RUN
-COMMENT`` asks for a new draft. After the last two you review the letter again.
+``cover-letter draft REF`` lets a model draft a letter for a job ad of the BA, from
+your ``me.toml`` and the languages in your profile. ``.env`` says which model.
+``draft --sample`` uses a fictional person and ad instead, and no model. ``list``
+shows the letters that are not exported yet and ``show RUN`` prints a letter again.
+A review ends in one of three ways: ``approve RUN`` exports the letter, ``edit RUN
+FILE`` replaces it with your own text, and ``send-back RUN COMMENT`` asks for a new
+draft. After the last two you review the letter again.
 All three use your profile and your ``me.toml`` as they are now.
 If a step fails, ``retry RUN`` goes on at that step, or you decide on the last
 letter instead. ``discard RUN`` deletes a run for good.
@@ -15,9 +16,9 @@ file. Everything else goes to stderr, so ``cover-letter show RUN > letter.txt``
 gives a clean file to edit. ``arguments.py`` reads the command line, and
 ``output.py`` writes the texts.
 
-Exit codes: 0 success, 1 the job ad, your profile or your ``me.toml`` can't be
-used, a step failed, the run can't take the command or the data folder can't be
-used, 2 usage error (arguments, a missing or empty FILE).
+Exit codes: 0 success, 1 the job ad, your profile, your ``me.toml`` or the settings
+for the model can't be used, a step failed, the run can't take the command or the
+data folder can't be used, 2 usage error (arguments, a missing or empty FILE).
 """
 
 import asyncio
@@ -39,17 +40,21 @@ from cover_letter_agent.arguments import (
     ShowArgs,
     parse_args,
 )
-from cover_letter_agent.inputs.job import JobError
+from cover_letter_agent.inputs.job import Job, JobError
 from cover_letter_agent.inputs.load import (
+    SAMPLE_REF,
     Inputs,
     load_inputs,
     load_sample,
     refresh_inputs,
 )
 from cover_letter_agent.inputs.me import MeError
+from cover_letter_agent.llm.client import OpenAIChat
+from cover_letter_agent.llm.settings import SettingsError, load_settings
 from cover_letter_agent.output import format_changed, format_list, format_status
 from cover_letter_agent.paths import letters_folder, me_file, profile_file, runs_db
 from cover_letter_agent.workflow.runs import (
+    ContactDetailsError,
     DataFolderError,
     Letter,
     LetterRuns,
@@ -59,7 +64,9 @@ from cover_letter_agent.workflow.runs import (
     UnknownRunError,
     open_runs,
 )
-from cover_letter_agent.writer import FakeWriter
+from cover_letter_agent.writer.fake import FakeWriter
+from cover_letter_agent.writer.model import ModelWriter
+from cover_letter_agent.writer.types import Writer
 
 EXIT_OK = 0
 EXIT_RUNTIME = 1
@@ -85,12 +92,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     # No OSError here: it would hide a bug in a writer, for example a
     # TimeoutError, behind an error line without a reason.
     except (
+        ContactDetailsError,
         DataFolderError,
         JobError,
         MeError,
         NoDecisionError,
         NothingToRetryError,
         ProfileError,
+        SettingsError,
     ) as exc:
         _error(str(exc))
         return EXIT_RUNTIME
@@ -123,6 +132,7 @@ async def _draft(ref: str | None) -> None:
     if ref is None:
         inputs = load_sample()
     else:
+        load_settings()  # only for its error, before anything else is loaded
         async with JobsucheClient(timeout=10.0, max_retries=1) as client:
             inputs = await load_inputs(ref, client, profile_file(), me_file())
     async with _open_runs() as runs:
@@ -133,7 +143,29 @@ def _open_runs() -> AbstractAsyncContextManager[LetterRuns]:
     def refresh(inputs: Inputs) -> Inputs:
         return refresh_inputs(inputs, profile_file(), me_file())
 
-    return open_runs(runs_db(), letters_folder(), FakeWriter(), refresh)
+    return open_runs(runs_db(), letters_folder(), _pick_writer, refresh)
+
+
+def _pick_writer(job: Job) -> Writer:
+    """The fake for a sample run, which stays offline. Otherwise a model.
+
+    Raises ``SettingsError``. Loads the settings only here, so that the commands
+    that need no writer also work without them.
+    """
+    if job.ref == SAMPLE_REF:
+        return FakeWriter()
+    settings = load_settings()
+    chat = OpenAIChat(
+        base_url=str(settings.base_url),
+        models=settings.models,
+        api_key=settings.api_key,
+        report=_report,
+    )
+    return ModelWriter(chat)
+
+
+def _report(line: str) -> None:
+    print(line, file=sys.stderr)
 
 
 def _print_result(letter: Letter) -> None:

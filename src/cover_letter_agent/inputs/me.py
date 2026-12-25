@@ -1,5 +1,6 @@
 """``me.toml``: your contact details and your facts."""
 
+import re
 import tomllib
 from collections import Counter
 from collections.abc import Iterator
@@ -7,6 +8,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from job_match_agent.schema import compact_errors
+from job_match_agent.text import normalize, phrase_pattern
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -50,6 +52,25 @@ class Contact(_Table):
     city: ContactText
     email: ContactText
     phone: ContactText
+
+    def found_in(self, text: str) -> list[str]:
+        """The fields whose value is in ``text``. Their names, never the values."""
+        plain = normalize(text)
+        return [
+            field
+            for field, value in self.model_dump().items()
+            if phrase_pattern(value).search(plain)
+            or (field == "phone" and _same_number(value, text))
+        ]
+
+
+def _same_number(phone: str, text: str) -> bool:
+    """030 23125001, 030/231 25 001 and +49 30 23125001 are the same number.
+
+    So only the last seven digits count.
+    """
+    end = re.sub(r"\D", "", phone)[-7:]
+    return len(end) == 7 and end in re.sub(r"\D", "", text)
 
 
 class Place(_Table):

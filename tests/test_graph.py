@@ -16,7 +16,7 @@ from cover_letter_agent.workflow.state import (
     new_state,
 )
 from cover_letter_agent.workflow.steps import LetterSteps
-from cover_letter_agent.writer import FakeWriter
+from cover_letter_agent.writer.fake import FakeWriter
 
 pytestmark = pytest.mark.anyio
 
@@ -33,7 +33,8 @@ def exported(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def graph(exported: Path) -> LetterGraph:
-    return build_graph(LetterSteps(FakeWriter(), exported.parent), InMemorySaver())
+    steps = LetterSteps(lambda job: FakeWriter(), exported.parent)
+    return build_graph(steps, InMemorySaver())
 
 
 async def _start(graph: LetterGraph) -> str:
