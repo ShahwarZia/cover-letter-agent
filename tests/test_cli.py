@@ -1,5 +1,7 @@
+import asyncio
 import json
-from collections.abc import Callable
+import signal
+from collections.abc import Callable, Iterator
 from functools import partial
 from importlib.metadata import entry_points
 from pathlib import Path
@@ -20,7 +22,12 @@ from cover_letter_agent.paths import (
     profile_file,
     runs_db,
 )
-from cover_letter_agent.writer.types import Draft, LetterRequest, WriterError
+from cover_letter_agent.writer.types import (
+    Draft,
+    LetterRequest,
+    Paragraph,
+    WriterError,
+)
 
 type Capsys = pytest.CaptureFixture[str]
 
@@ -176,6 +183,31 @@ def _let_the_writer_raise(patch: pytest.MonkeyPatch, error: Exception) -> None:
     class Writer:
         async def write(self, request: LetterRequest) -> Draft:
             raise error
+
+    patch.setattr("cover_letter_agent.cli.FakeWriter", Writer)
+
+
+@pytest.fixture
+def ctrl_c() -> Iterator[None]:
+    """Turns Ctrl+C on. It is off if a script starts the tests with ``&``."""
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, before)
+
+
+def _press_ctrl_c_while_the_writer_works(
+    patch: pytest.MonkeyPatch, *drafts: Draft
+) -> None:
+    """After it has given ``drafts``. Needs the fixture ``ctrl_c``."""
+    left = list(drafts)
+
+    class Writer:
+        async def write(self, request: LetterRequest) -> Draft:
+            if left:
+                return left.pop(0)
+            signal.raise_signal(signal.SIGINT)
+            await asyncio.sleep(10)
+            raise AssertionError("Ctrl+C did nothing")
 
     patch.setattr("cover_letter_agent.cli.FakeWriter", Writer)
 
@@ -586,6 +618,64 @@ def test_after_a_failed_send_back_the_last_letter_can_be_approved(
     assert main(["approve", run_id]) == 0
     exported = letters_folder() / f"{run_id}.txt"
     assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, letter)
+
+
+@pytest.mark.usefixtures("ctrl_c")
+def test_ctrl_c_gives_130_and_the_last_letter_can_be_approved(
+    run_id: str, letter: str, monkeypatch: pytest.MonkeyPatch, capsys: Capsys
+) -> None:
+    with monkeypatch.context() as patch:
+        _press_ctrl_c_while_the_writer_works(patch)
+        assert main(["send-back", run_id, "Bitte kürzer."]) == 130
+    line = "stopped, 'cover-letter list' shows what is saved\n"
+    assert capsys.readouterr() == ("", line)
+
+    assert main(["list"]) == 0
+    assert capsys.readouterr().out == (
+        f"{run_id}  unfinished  version 1  problems: 0  {JOB}\n"
+    )
+    assert main(["show", run_id]) == 0
+    assert capsys.readouterr() == (
+        f"{letter}\n",
+        f"\nrun {run_id}, version 1: unfinished, stopped or still running in another "
+        f"window\njob: {JOB}\nnext:\n  cover-letter retry {run_id}\n"
+        f"  cover-letter approve {run_id}\n  cover-letter edit {run_id} FILE\n"
+        f'  cover-letter send-back {run_id} "COMMENT"\n'
+        f"  cover-letter discard {run_id}\n",
+    )
+
+    assert main(["approve", run_id]) == 0
+    exported = letters_folder() / f"{run_id}.txt"
+    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, letter)
+
+
+@pytest.mark.usefixtures("ctrl_c")
+def test_approve_first_shows_a_letter_that_i_have_not_reviewed(
+    run_id: str, monkeypatch: pytest.MonkeyPatch, capsys: Capsys
+) -> None:
+    """I press Ctrl+C while the model corrects letter 2."""
+    text = "Seit 2018 baue ich Webanwendungen."
+    false = Draft(paragraphs=(Paragraph(facts=("F1",), text=text),), gaps=())
+    with monkeypatch.context() as patch:
+        _press_ctrl_c_while_the_writer_works(patch, false)
+        assert main(["send-back", run_id, "Bitte kürzer."]) == 130
+    capsys.readouterr()
+
+    assert main(["approve", run_id]) == 1
+    out, err = capsys.readouterr()
+    assert "seit 2018 baue ich Webanwendungen." in out
+    assert err.startswith(
+        "cover-letter: error: version 2 was not exported, because you haven't reviewed "
+        "it yet. Read it, then approve it again\n"
+        f"\nrun {run_id}, version 2: waiting for your decision\n"
+    )
+    assert "\nproblem: paragraph 1: the number 2018 is not in any fact" in err
+    assert not letters_folder().exists()
+
+    assert main(["approve", run_id]) == 0
+    exported = letters_folder() / f"{run_id}.txt"
+    shown = out.removesuffix("\n")
+    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, shown)
 
 
 def test_a_bug_in_the_writer_keeps_its_traceback(

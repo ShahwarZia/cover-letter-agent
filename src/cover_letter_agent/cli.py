@@ -10,8 +10,10 @@ A review ends in one of three ways: ``approve RUN`` exports the letter, ``edit R
 FILE`` replaces it with your own text, and ``send-back RUN COMMENT`` asks for a new
 draft. After the last two you review the letter again.
 All three use your profile and your ``me.toml`` as they are now.
-If a step fails, ``retry RUN`` goes on at that step, or you decide on the last
-letter instead. ``discard RUN`` deletes a run for good.
+If a step fails or you press Ctrl+C, ``retry RUN`` goes on at that step, or you
+decide on the last letter instead. If you haven't reviewed that letter yet,
+``approve`` shows it to you and exports nothing. The next ``approve`` exports it.
+``discard RUN`` deletes a run for good.
 
 The result goes to stdout: the letter, the list, or the path of the exported
 file. Everything else goes to stderr, so ``cover-letter show RUN > letter.txt``
@@ -19,8 +21,9 @@ gives a clean file to edit. ``arguments.py`` reads the command line, and
 ``output.py`` writes the texts.
 
 Exit codes: 0 success, 1 the job ad, your profile, your ``me.toml`` or the settings
-for the model can't be used, a step failed, the run can't take the command or the
-data folder can't be used, 2 usage error (arguments, a missing or empty FILE).
+for the model can't be used, a step failed, the run can't take the command, the
+letter isn't reviewed yet or the data folder can't be used, 2 usage error (arguments,
+a missing or empty FILE), 130 stopped with Ctrl+C.
 """
 
 import asyncio
@@ -62,6 +65,7 @@ from cover_letter_agent.workflow.runs import (
     LetterRuns,
     NoDecisionError,
     NothingToRetryError,
+    NotReviewedError,
     StepError,
     UnknownRunError,
     open_runs,
@@ -73,6 +77,7 @@ from cover_letter_agent.writer.types import Writer
 EXIT_OK = 0
 EXIT_RUNTIME = 1
 EXIT_USAGE = 2
+EXIT_STOPPED = 130  # what a shell reports for a program that Ctrl+C has ended
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -91,6 +96,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         _error(str(exc))
         _print_status(exc.letter)
         return EXIT_RUNTIME
+    except NotReviewedError as exc:
+        _error(str(exc))
+        _print_letter(exc.letter)
+        return EXIT_RUNTIME
+    # Not a bug, so no traceback. Each finished step is already saved.
+    except KeyboardInterrupt:
+        print("stopped, 'cover-letter list' shows what is saved", file=sys.stderr)
+        return EXIT_STOPPED
     # No OSError here: it would hide a bug in a writer, for example a
     # TimeoutError, behind an error line without a reason.
     except (

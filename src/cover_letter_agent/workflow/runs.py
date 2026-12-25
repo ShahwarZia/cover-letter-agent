@@ -27,7 +27,7 @@ from cover_letter_agent.workflow.steps import MAX_FIXES, LetterSteps, Report
 from cover_letter_agent.writer.types import Paragraph, PickWriter, WriterError
 
 # failed: a step ended with an error.
-# unfinished: no error, so the process was killed or still runs in another window.
+# unfinished: no error, so it was stopped or killed, or it still runs in another window.
 type Status = Literal["waiting", "exported", "failed", "unfinished"]
 
 # Takes the inputs of a run and returns them as they are now. A function, so that
@@ -50,15 +50,18 @@ class Letter:
     paragraphs: tuple[Paragraph, ...] = ()  # with the facts of each
     gaps: tuple[str, ...] = ()  # what the ad asks for and no fact shows
     changed: tuple[str, ...] = ()  # "profile", "me": changed at the last decision
+    decided: int = 0  # the version of your last decision, 0 before the first one
     failed_step: str = ""  # "draft", "check", "fix" or "export", only if it failed
 
     @property
     def takes_decision(self) -> bool:
-        """After a failed step the last text is still saved, if there was one.
+        """After a failed or stopped step the last text is still saved, if any.
 
-        Not for an unfinished run: it may still run in another window.
+        An unfinished run may still run in another window. Then your decision counts
+        for the last text, and when the other window is done, its new letter waits
+        for a review.
         """
-        return self.status == "waiting" or (self.status == "failed" and self.text != "")
+        return self.status != "exported" and self.text != ""
 
 
 class UnknownRunError(Exception):
@@ -70,11 +73,29 @@ class NoDecisionError(Exception):
     """The run can't take a decision. The message says what it takes instead."""
 
     def __init__(self, letter: Letter) -> None:
-        reason = {
-            "failed": "has no letter yet, retry or discard it",
-            "unfinished": "is unfinished, retry or discard it",
-        }.get(letter.status, f"is {letter.status}, not waiting for a decision")
+        if letter.status == "exported":
+            reason = "is exported, not waiting for a decision"
+        else:
+            reason = "has no letter yet, retry or discard it"
         super().__init__(f"run {letter.run_id!r} {reason}")
+
+
+class NotReviewedError(Exception):
+    """You approve a letter that is newer than your last decision.
+
+    For example letter 2, if you sent letter 1 back and pressed Ctrl+C before you saw
+    letter 2. ``letter`` waits for its review now, so the next approval exports it.
+
+    A failed or stopped run from older code doesn't say which letter you decided on
+    last. So it shows its letter first too.
+    """
+
+    def __init__(self, letter: Letter) -> None:
+        super().__init__(
+            f"version {letter.version} was not exported, because you haven't reviewed "
+            "it yet. Read it, then approve it again"
+        )
+        self.letter = letter
 
 
 class ContactDetailsError(Exception):
@@ -169,6 +190,7 @@ class LetterRuns:
             paragraphs=tuple(map(Paragraph.model_validate, state["paragraphs"])),
             gaps=tuple(state["gaps"]),
             changed=tuple(state["changed"]),
+            decided=state["decided"],
             failed_step=failed_steps[0] if status == "failed" else "",
         )
 
@@ -184,7 +206,8 @@ class LetterRuns:
         for the two checks of a send back: ``pick_writer`` can raise an error, and
         contact details raise ``ContactDetailsError``.
 
-        A failed run goes back to the review first, with its last letter.
+        A failed or stopped run goes back to the review first, with its last letter.
+        An approval ends there with ``NotReviewedError`` if this letter is new.
         """
         letter = await self.get(run_id)
         if not letter.takes_decision:
@@ -200,8 +223,11 @@ class LetterRuns:
             _refuse_contact_details("the letter", letter.text, contacts)
             _refuse_contact_details("your comment", decision.text, contacts)
         answer = Answer(**decision.model_dump(), inputs=inputs)
-        if letter.status == "failed":
-            await self._back_to_review(run_id)
+        if letter.status != "waiting":
+            state = cast(LetterState, snapshot.values)
+            letter = await self._back_to_review(run_id, state)
+            if decision.action == "approve" and letter.version > letter.decided:
+                raise NotReviewedError(letter)
         return await self._run(run_id, Command(resume=answer.model_dump(mode="json")))
 
     async def retry(self, run_id: str) -> Letter:
@@ -250,21 +276,34 @@ class LetterRuns:
         letters = [await self.get(run_id) for run_id in dict.fromkeys(saved_ids)]
         return [letter for letter in letters if letter.status != "exported"]
 
-    async def _back_to_review(self, run_id: str) -> None:
-        """Lets a failed run wait at its review again, with the last letter.
+    async def _back_to_review(self, run_id: str, state: LetterState) -> Letter:
+        """Lets a failed or stopped run wait at its review, with the last letter.
 
         ``as_node="draft"`` tells LangGraph to go on as if the draft had just
         finished. Not "check": if that step failed, it would be skipped, and the
         letter would reach the review without a check.
 
+        ``state`` is the whole state from ``aget_state()``. LangGraph saves what a step
+        returns a moment before it saves the whole run. If the run was stopped in
+        between, an update of ``fixes`` alone would drop the new letter and take the
+        old one.
+
+        The update has its own ``task_id``. By default it takes the one of the step
+        that was stopped. If the update is stopped halfway too, the values of both
+        get mixed, and nothing can read the run any more.
+
         ``fixes`` is at its limit then, so that the check doesn't lead to a
-        correction. Otherwise an approval would export a letter that you have never
+        correction. Otherwise your decision would meet a letter that you have never
         seen.
         """
-        update: LetterState = {"fixes": MAX_FIXES}
         with tracing_context(enabled=False):
-            await self._graph.aupdate_state(_config(run_id), update, as_node="draft")
-        await self._run(run_id, None)
+            await self._graph.aupdate_state(
+                _config(run_id),
+                state | {"fixes": MAX_FIXES},
+                as_node="draft",
+                task_id=str(uuid4()),
+            )
+        return await self._run(run_id, None)
 
     async def _run(
         self, run_id: str, value: LetterState | Command[str] | None

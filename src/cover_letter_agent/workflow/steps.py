@@ -83,6 +83,7 @@ class LetterSteps:
         answer: Answer = interrupt(state["text"], response_schema=Answer)
         update: LetterState = {
             "action": answer.action,
+            "decided": state["version"],
             "inputs": answer.inputs.model_dump(mode="json"),
             "changed": _changed(Inputs.model_validate(state["inputs"]), answer.inputs),
         }
@@ -90,7 +91,8 @@ class LetterSteps:
             update["text"] = answer.text
             update["paragraphs"] = []
             update["gaps"] = []
-            update["version"] = state["version"] + 1
+            # You wrote this version yourself, so you know it.
+            update["version"] = update["decided"] = state["version"] + 1
         elif answer.action == "send_back":
             update["comment"] = answer.text
         return update
