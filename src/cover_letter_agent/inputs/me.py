@@ -74,9 +74,12 @@ def _same_number(phone: str, text: str) -> bool:
 
 
 class Place(_Table):
-    """Where a fact happened, so that no letter puts it at the wrong employer."""
+    """Where a fact happened, so that no letter puts it at the wrong employer.
 
-    kind: Literal["work", "own_project", "education"]
+    ``about_me`` is no place: these facts say how you work.
+    """
+
+    kind: Literal["work", "own_project", "education", "about_me"]
     employer: str = ""  # only for work
 
 
@@ -99,12 +102,14 @@ class _FactTables(_Table, str_strip_whitespace=False):
     work: dict[Annotated[str, StringConstraints(pattern=r"\S")], dict[str, str]] = {}
     own_projects: dict[str, str] = {}
     education: dict[str, str] = {}
+    about_me: dict[str, str] = {}
 
     def by_place(self) -> Iterator[tuple[Place, dict[str, str]]]:
         for employer, facts in self.work.items():
             yield Place(kind="work", employer=employer), facts
         yield Place(kind="own_project"), self.own_projects
         yield Place(kind="education"), self.education
+        yield Place(kind="about_me"), self.about_me
 
 
 def _under_a_place(tables: object, check: ValidatorFunctionWrapHandler) -> object:
@@ -115,7 +120,7 @@ def _under_a_place(tables: object, check: ValidatorFunctionWrapHandler) -> objec
         raise PydanticCustomError(
             "no_place",
             'each fact must be a text under [facts.work."EMPLOYER"], '
-            "[facts.own_projects] or [facts.education]",
+            "[facts.own_projects], [facts.education] or [facts.about_me]",
         ) from None
 
 

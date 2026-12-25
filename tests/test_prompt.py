@@ -26,6 +26,7 @@ REQUEST = LetterRequest(
         "F3": "Ich habe einen Bachelor in Medieninformatik.",
         "F4": "Ich habe Formulare gebaut.",
         "F5": "Ich habe Tests geschrieben.",
+        "F6": "Ich frage gern die Leute, die ein Programm benutzen.",
     },
     places={
         "F1": WORK,
@@ -33,6 +34,7 @@ REQUEST = LetterRequest(
         "F3": Place(kind="education"),
         "F4": WORK,
         "F5": Place(kind="work", employer="Beispiel Shop AG"),
+        "F6": Place(kind="about_me"),
     },
     previous="",
     comment="",
@@ -60,6 +62,9 @@ F3: Ich habe einen Bachelor in Medieninformatik.
 Beispiel Shop AG (employer):
 F5: Ich habe Tests geschrieben.
 
+About the applicant:
+F6: Ich frage gern die Leute, die ein Programm benutzen.
+
 Languages:
 L1: Sprachen: Deutsch gut, Englisch sehr gut
 </facts>"""
@@ -67,6 +72,12 @@ L1: Sprachen: Deutsch gut, Englisch sehr gut
 
 def test_the_facts_of_one_place_stand_together() -> None:
     assert user_prompt(REQUEST) == PROMPT
+
+
+def test_the_rules_name_the_heading_of_the_facts_about_me() -> None:
+    """With another name there, the letter would not say how you work."""
+    assert "\n\nAbout the applicant:\n" in user_prompt(REQUEST)
+    assert '"About the applicant"' in system_prompt(())
 
 
 def test_a_send_back_adds_the_last_letter_and_the_comment() -> None:

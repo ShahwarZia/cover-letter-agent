@@ -23,6 +23,9 @@ F3 = "Ich habe eine App für Rezepte gebaut."
 
 [facts.education]
 F4 = "Ich habe einen Bachelor in Medieninformatik."
+
+[facts.about_me]
+F5 = "Ich frage gern die Leute, die ein Programm benutzen."
 """
 CONTACT = Contact(
     name="Mara Beispiel",
@@ -61,12 +64,14 @@ def test_a_file_from_a_windows_editor(file: Path) -> None:
             "F2": "Ich habe für Werkstätten entwickelt.",
             "F3": "Ich habe eine App für Rezepte gebaut.",
             "F4": "Ich habe einen Bachelor in Medieninformatik.",
+            "F5": "Ich frage gern die Leute, die ein Programm benutzen.",
         },
         places={
             "F1": Place(kind="work", employer="Muster Web GmbH"),
             "F2": Place(kind="work", employer="Muster Web GmbH"),
             "F3": Place(kind="own_project"),
             "F4": Place(kind="education"),
+            "F5": Place(kind="about_me"),
         },
     )
 
@@ -100,7 +105,7 @@ def test_a_space_in_the_name_of_an_employer_loses_no_fact(file: Path) -> None:
 
     me = load_me(file)
     assert me.places["F1"] == me.places["F3"]
-    assert me.facts.keys() == me.places.keys() == {"F1", "F2", "F3", "F4"}
+    assert me.facts.keys() == me.places.keys() == {"F1", "F2", "F3", "F4", "F5"}
 
 
 def test_the_limits_themselves_are_fine(file: Path) -> None:
@@ -116,7 +121,7 @@ def test_the_limits_themselves_are_fine(file: Path) -> None:
 WRONG_ID = "[key]: String should match pattern '^F[1-9][0-9]?$'"
 NO_PLACE = (
     'facts: each fact must be a text under [facts.work."EMPLOYER"], '
-    "[facts.own_projects] or [facts.education]"
+    "[facts.own_projects], [facts.education] or [facts.about_me]"
 )
 
 
@@ -163,9 +168,9 @@ NO_PLACE = (
             id="no-facts",
         ),
         pytest.param(
-            _me("F1", f"{_facts(27, 1)}\nF1"),
+            _me("F1", f"{_facts(26, 1)}\nF1"),
             "facts: Dictionary should have at most 30 items after validation, not more",
-            id="31-facts-in-three-tables",
+            id="31-facts-in-four-tables",
         ),
         pytest.param(_me(WORK, "[facts]"), NO_PLACE, id="old-format"),
         pytest.param(_me(WORK, "[facts.work]"), NO_PLACE, id="no-employer"),

@@ -86,4 +86,6 @@ def _heading(place: Place | None) -> str:
         return f"{place.employer} (employer)"
     if place.kind == "own_project":
         return "Own projects (no employer)"
+    if place.kind == "about_me":
+        return "About the applicant"  # prompt.md names this heading
     return "Education"

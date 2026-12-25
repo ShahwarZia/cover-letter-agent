@@ -17,3 +17,7 @@ F3 = "Ich habe eine App gebaut, die Rezepte auf die Zahl der Personen umrechnet 
 
 [facts.education]
 F4 = "Ich habe einen Bachelor in Medieninformatik."
+
+# How you work and what matters to you, each with an example.
+[facts.about_me]
+F5 = "Ich frage gern die Leute, die ein Programm später benutzen. Für die Terminplanung habe ich deshalb jeden Monat eine Werkstatt besucht."
