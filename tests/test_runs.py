@@ -425,11 +425,12 @@ class OldStepsWithABug(OldSteps):
 
 
 async def _save_old_run(db: Path, letters: Path, steps: type[OldSteps]) -> None:
-    """It lacks every field that a run or ``me.toml`` got later."""
+    """It lacks every field that a run, the job ad or ``me.toml`` got later."""
     old = new_state("old", SAMPLE)
-    me = old["inputs"]["me"]
-    assert isinstance(me, dict)
-    del me["places"], old["paragraphs"], old["gaps"], old["fixes"], old["decided"]
+    job, me = old["inputs"]["job"], old["inputs"]["me"]
+    assert isinstance(job, dict) and isinstance(me, dict)
+    del job["street"], job["city"], me["places"]
+    del old["paragraphs"], old["gaps"], old["fixes"], old["decided"]
     db.parent.mkdir()
     async with AsyncSqliteSaver.from_conn_string(str(db)) as saver:
         graph = build_graph(steps(lambda job: FakeWriter(), letters, print), saver)
@@ -457,6 +458,7 @@ async def test_a_run_saved_by_older_code_still_works(db: Path, letters: Path) ->
     async with _open_runs(db, letters, FailingWriter()) as runs:
         [letter] = await runs.pending()
         assert (letter.text, letter.paragraphs, letter.gaps) == ("Alter Brief", (), ())
+        assert letter.job == SAMPLE.job.model_copy(update={"street": "", "city": ""})
         with pytest.raises(StepError):
             await runs.decide("old", SEND_BACK)
 
