@@ -11,7 +11,7 @@ from cover_letter_agent.export import ExportError, with_contact
 from cover_letter_agent.inputs.load import Inputs
 from cover_letter_agent.letter import letter_text, only_paragraphs
 from cover_letter_agent.workflow.checks import find_problems
-from cover_letter_agent.workflow.state import Answer, LetterState
+from cover_letter_agent.workflow.state import Answer, LetterState, new_heading
 from cover_letter_agent.writer.prompt import with_facts
 from cover_letter_agent.writer.types import (
     LetterRequest,
@@ -44,9 +44,14 @@ class LetterSteps:
         return written | {"fixes": 0}
 
     async def check(self, state: LetterState) -> LetterState:
-        """After an edit there are no paragraphs, so only the length counts."""
+        """Your own text has no paragraphs, so only its length counts.
+
+        A run saved by older code has no heading, and gets it here: this step runs
+        before each review, so a run without a heading has never shown it to you.
+        """
         inputs = Inputs.model_validate(state["inputs"])
-        return {
+        heading: LetterState = {} if "subject" in state else new_heading(inputs.job)
+        return heading | {
             "problems": [
                 *find_problems(state["text"]),
                 *false_claims(_paragraphs(state), inputs, date.today()),
@@ -88,11 +93,21 @@ class LetterSteps:
             "changed": _changed(Inputs.model_validate(state["inputs"]), answer.inputs),
         }
         if answer.action == "edit":
-            update["text"] = answer.text
-            update["paragraphs"] = []
-            update["gaps"] = []
-            # You wrote this version yourself, so you know it.
-            update["version"] = update["decided"] = state["version"] + 1
+            update["version"] = state["version"] + 1
+            # If only the heading changes, the paragraphs stay. With new facts the check
+            # can find a problem in them, but no writer may change what you just edited.
+            update["fixes"] = MAX_FIXES
+            if answer.recipient is not None:
+                update["recipient"] = list(answer.recipient)
+            if answer.subject is not None:
+                update["subject"] = list(answer.subject)
+            if answer.text.strip():
+                # The whole text is in your file, so you know this version.
+                update["decided"] = update["version"]
+                if answer.text != state["text"]:
+                    update["text"] = answer.text
+                    update["paragraphs"] = []
+                    update["gaps"] = []
         elif answer.action == "send_back":
             update["comment"] = answer.text
         return update

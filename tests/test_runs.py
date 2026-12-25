@@ -20,7 +20,8 @@ from langsmith import tracing_context
 from langsmith.utils import tracing_is_enabled
 from pydantic import ValidationError
 
-from cover_letter_agent.export import with_contact
+from cover_letter_agent.export import ExportError, with_contact
+from cover_letter_agent.heading import new_subject
 from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.inputs.load import Inputs, load_sample
 from cover_letter_agent.inputs.me import Me, MeError, Place
@@ -418,10 +419,23 @@ class OldSteps(LetterSteps):
     async def draft(self, state: LetterState) -> LetterState:
         return {"text": "Alter Brief", "version": 1}
 
+    async def check(self, state: LetterState) -> LetterState:
+        return {"problems": []}
+
 
 class OldStepsWithABug(OldSteps):
     async def check(self, state: LetterState) -> LetterState:
         raise RuntimeError("the check broke")
+
+
+class OldStepsWithAFullDisk(OldSteps):
+    """I have approved the letter, and then its export failed."""
+
+    async def review(self, state: LetterState) -> LetterState:
+        return {"action": "approve"}
+
+    async def export(self, state: LetterState) -> LetterState:
+        raise ExportError("No space left on device")
 
 
 async def _save_old_run(db: Path, letters: Path, steps: type[OldSteps]) -> None:
@@ -431,6 +445,7 @@ async def _save_old_run(db: Path, letters: Path, steps: type[OldSteps]) -> None:
     assert isinstance(job, dict) and isinstance(me, dict)
     del job["street"], job["city"], me["places"]
     del old["paragraphs"], old["gaps"], old["fixes"], old["decided"]
+    del old["recipient"], old["subject"]
     db.parent.mkdir()
     async with AsyncSqliteSaver.from_conn_string(str(db)) as saver:
         graph = build_graph(steps(lambda job: FakeWriter(), letters, print), saver)
@@ -450,6 +465,38 @@ async def test_a_failed_run_saved_by_older_code_first_shows_its_letter(
             "waiting",
             "Alter Brief",
         )
+        assert (await runs.decide("old", APPROVE)).status == "exported"
+
+
+async def test_a_run_saved_by_older_code_shows_its_heading_before_an_export(
+    db: Path, letters: Path
+) -> None:
+    """I have reviewed the text, but older code had no heading that I could review."""
+    await _save_old_run(db, letters, OldSteps)
+    async with _open_runs(db, letters, BrokenWriter()) as runs:
+        [old] = await runs.pending()
+        assert old.status == "waiting"
+        assert old.recipient == ("Beispiel Software GmbH",)
+        assert old.subject == tuple(new_subject(SAMPLE.job))
+        with pytest.raises(NotReviewedError) as caught:
+            await runs.decide("old", APPROVE)
+        assert caught.value.letter == old
+        assert not letters.exists()
+        assert (await runs.decide("old", APPROVE)).status == "exported"
+
+
+async def test_a_retry_of_an_old_export_first_shows_the_heading_too(
+    db: Path, letters: Path
+) -> None:
+    with pytest.raises(ExportError):
+        await _save_old_run(db, letters, OldStepsWithAFullDisk)
+    async with _open_runs(db, letters, BrokenWriter()) as runs:
+        [failed] = await runs.pending()
+        assert (failed.status, failed.failed_step) == ("failed", "export")
+        with pytest.raises(NotReviewedError) as caught:
+            await runs.retry("old")
+        assert caught.value.letter == replace(failed, status="waiting", failed_step="")
+        assert not letters.exists()
         assert (await runs.decide("old", APPROVE)).status == "exported"
 
 
@@ -630,10 +677,94 @@ async def test_an_edited_letter_waits_again_with_its_problems(
         text=my_text,
         problems=("401 words, more than the limit of 400",),
         path="",
+        recipient=letter.recipient,
+        subject=letter.subject,
         paragraphs=(),
         gaps=(),
         decided=2,  # not 1: I wrote version 2 myself, so I know it
     )
+
+
+async def test_an_edit_of_the_heading_keeps_the_text_and_its_facts(
+    db: Path, letters: Path
+) -> None:
+    async with _open_runs(db, letters, RecordingWriter()) as runs:
+        letter = await runs.start(SAMPLE)
+        # My file has the whole letter, but I have changed only the subject.
+        edit = Decision(action="edit", text=letter.text, subject=("Neu", "Zeile 2"))
+        edited = await runs.decide(letter.run_id, edit)
+        assert edited == replace(
+            letter, version=2, decided=2, subject=("Neu", "Zeile 2")
+        )
+        # And here it has nothing but the company.
+        edit = Decision(action="edit", recipient=())
+        edited = await runs.decide(letter.run_id, edit)
+        assert edited == replace(
+            letter, version=3, decided=2, subject=("Neu", "Zeile 2"), recipient=()
+        )
+
+
+async def test_the_writer_never_corrects_a_letter_that_i_have_just_edited(
+    db: Path, letters: Path
+) -> None:
+    """After an edit of the heading, the text still has the facts of each paragraph.
+
+    My facts have changed since the draft, so the check finds a problem in them.
+    """
+    async with _open_runs(db, letters, RecordingWriter()) as runs:
+        letter = await runs.start(SAMPLE)
+        assert letter.problems == ()
+    writer = RecordingWriter()
+    async with _open_runs(db, letters, writer, _my_new_files) as runs:
+        edit = Decision(action="edit", text=letter.text, subject=("Neu",))
+        edited = await runs.decide(letter.run_id, edit)
+    assert edited.problems != ()  # or this test would prove nothing
+    assert writer.requests == []
+    assert (edited.text, edited.subject) == (letter.text, ("Neu",))
+
+
+async def test_a_send_back_keeps_my_heading(db: Path, letters: Path) -> None:
+    async with _open_runs(db, letters, FakeWriter()) as runs:
+        letter = await runs.start(SAMPLE)
+        edit = Decision(action="edit", recipient=("Muster AG",), subject=("Neu",))
+        await runs.decide(letter.run_id, edit)
+        sent_back = await runs.decide(letter.run_id, SEND_BACK)
+    assert "Bitte kürzer." in sent_back.text
+    assert (sent_back.recipient, sent_back.subject) == (("Muster AG",), ("Neu",))
+
+
+async def test_an_edit_of_the_heading_is_no_review_of_the_text(
+    db: Path, letters: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """I press Ctrl+C before I see letter 2, and then I only change its subject.
+
+    The run stops again before it shows me the result. So I still haven't seen the
+    text, and an approval must not export it.
+    """
+    writer = SlowWriter(DRAFT, FALSE_DRAFT)
+    async with _open_runs(db, letters, writer) as runs:
+        first = await runs.start(SAMPLE)
+        await _stop(runs.decide(first.run_id, SEND_BACK), writer)
+
+    checks = iter([True, False])  # the one after the edit breaks
+
+    def breaks_later(text: str) -> list[str]:
+        if next(checks):
+            return []
+        raise RuntimeError("the check broke")
+
+    async with _open_runs(db, letters, BrokenWriter()) as runs:
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                "cover_letter_agent.workflow.steps.find_problems", breaks_later
+            )
+            with pytest.raises(RuntimeError, match="the check broke"):
+                edit = Decision(action="edit", subject=("Neu",))
+                await runs.decide(first.run_id, edit)
+        with pytest.raises(NotReviewedError, match="^version 3 was not exp") as caught:
+            await runs.decide(first.run_id, APPROVE)
+        assert caught.value.letter.subject == ("Neu",)
+        assert not letters.exists()
 
 
 async def test_an_unknown_run_is_refused_and_not_started(

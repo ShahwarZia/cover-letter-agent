@@ -43,7 +43,19 @@ LLM_BASE_URL=https://llm.example/v1
 LLM_MODEL=first,second
 LLM_API_KEY=xq7-Zw93
 """
+SAMPLE_HEADING = """\
+An: Beispiel Software GmbH
+    Beispielallee 5
+    10117 Berlin
+Betreff: Bewerbung als Softwareentwickler Frontend
+    Ihre Anzeige bei der Arbeitsagentur, Referenznummer 10000-0000000000-S
+
+"""
 LETTER = """\
+An: Muster AG
+Betreff: Bewerbung als Backend-Entwickler
+    Ihre Anzeige bei der Arbeitsagentur, Referenznummer 10000-1234567890-S
+
 Sehr geehrte Damen und Herren,
 
 seit 2019 baue ich Webanwendungen.
@@ -165,9 +177,14 @@ def run_id(capsys: Capsys) -> str:
 
 @pytest.fixture
 def letter(run_id: str, capsys: Capsys) -> str:
-    """The text of that letter."""
+    """That letter, with its heading."""
     assert main(["show", run_id]) == 0
     return capsys.readouterr().out.removesuffix("\n")
+
+
+def _exported(letter: str) -> str:
+    """The text of the exported file. The heading is not in it yet."""
+    return with_contact(CONTACT, letter.partition("\n\n")[2])
 
 
 def _next_commands(run_id: str) -> str:
@@ -235,6 +252,7 @@ def test_draft_prints_the_letter_and_what_comes_next(capsys: Capsys) -> None:
     run_id = listed.out.split()[0]
     assert listed.out == f"{run_id}  waiting     version 1  problems: 0  {JOB}\n"
     assert listed.err == ""
+    assert drafted.out.startswith(f"{SAMPLE_HEADING}Sehr geehrte Damen und Herren,\n\n")
     assert SAMPLE.job.title in drafted.out
     assert drafted.err == (
         f"\nrun {run_id}, version 1: waiting for your decision\n"
@@ -458,7 +476,7 @@ def test_approve_exports_the_letter_and_prints_its_path(
 
     assert main(["approve", run_id]) == 0
     assert capsys.readouterr() == (f"{exported}\n", "")
-    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, letter)
+    assert exported.read_text(encoding="utf-8") == _exported(letter)
 
     assert main(["show", run_id]) == 0
     out, err = capsys.readouterr()
@@ -478,20 +496,36 @@ def test_show_and_edit_do_not_change_the_letter(
     file.write_text(capsys.readouterr().out, encoding="utf-8")
 
     assert main(["edit", run_id, str(file)]) == 0
-    assert capsys.readouterr().out == f"{letter}\n"
+    out, err = capsys.readouterr()
+    assert out == f"{letter}\n"
+    assert SAMPLE_FACTS in err  # the text is still the model's
     assert main(["approve", run_id]) == 0
     exported = letters_folder() / f"{run_id}.txt"
-    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, letter)
+    assert exported.read_text(encoding="utf-8") == _exported(letter)
+
+
+def test_edit_changes_only_what_is_in_the_file(
+    run_id: str, letter: str, tmp_path: Path, capsys: Capsys
+) -> None:
+    file = tmp_path / "subject.txt"
+    file.write_text("\nBetreff: Bewerbung als Entwicklerin\n", encoding="utf-8")
+    assert main(["edit", run_id, str(file)]) == 0
+    out, err = capsys.readouterr()
+    company, _, rest = letter.partition("Betreff: ")
+    text = rest.partition("\n\n")[2]
+    assert out == f"{company}Betreff: Bewerbung als Entwicklerin\n\n{text}\n"
+    assert SAMPLE_FACTS in err
 
 
 def test_edit_takes_a_file_from_a_windows_editor(
     run_id: str, tmp_path: Path, capsys: Capsys
 ) -> None:
+    letter = "An: Muster AG\r\nBetreff: Neu\r\n\r\nGuten Tag,\r\nschöne Grüße\r\n"
     file = tmp_path / "letter.txt"
-    file.write_bytes(b"\xef\xbb\xbf" + "Guten Tag,\r\nschöne Grüße\r\n".encode())
+    file.write_bytes(b"\xef\xbb\xbf" + letter.encode())
 
     assert main(["edit", run_id, str(file)]) == 0
-    assert capsys.readouterr().out == "Guten Tag,\nschöne Grüße\n"
+    assert capsys.readouterr().out == letter.replace("\r\n", "\n")
     assert not letters_folder().exists()
 
     assert main(["approve", run_id]) == 0
@@ -575,7 +609,7 @@ def test_a_failed_export_gives_1_and_retry_exports_the_letter(
     exported = letters_folder() / f"{run_id}.txt"
     assert main(["retry", run_id]) == 0
     assert capsys.readouterr() == (f"{exported}\n", "")
-    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, letter)
+    assert exported.read_text(encoding="utf-8") == _exported(letter)
 
 
 def test_a_failed_draft_is_listed_and_can_be_retried(
@@ -617,7 +651,7 @@ def test_after_a_failed_send_back_the_last_letter_can_be_approved(
 
     assert main(["approve", run_id]) == 0
     exported = letters_folder() / f"{run_id}.txt"
-    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, letter)
+    assert exported.read_text(encoding="utf-8") == _exported(letter)
 
 
 @pytest.mark.usefixtures("ctrl_c")
@@ -646,7 +680,7 @@ def test_ctrl_c_gives_130_and_the_last_letter_can_be_approved(
 
     assert main(["approve", run_id]) == 0
     exported = letters_folder() / f"{run_id}.txt"
-    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, letter)
+    assert exported.read_text(encoding="utf-8") == _exported(letter)
 
 
 @pytest.mark.usefixtures("ctrl_c")
@@ -666,7 +700,7 @@ def test_approve_first_shows_a_letter_that_i_have_not_reviewed(
     assert "seit 2018 baue ich Webanwendungen." in out
     assert err.startswith(
         "cover-letter: error: version 2 was not exported, because you haven't reviewed "
-        "it yet. Read it, then approve it again\n"
+        "all of it yet. Read it, then approve it again\n"
         f"\nrun {run_id}, version 2: waiting for your decision\n"
     )
     assert "\nproblem: paragraph 1: the number 2018 is not in any fact" in err
@@ -675,7 +709,7 @@ def test_approve_first_shows_a_letter_that_i_have_not_reviewed(
     assert main(["approve", run_id]) == 0
     exported = letters_folder() / f"{run_id}.txt"
     shown = out.removesuffix("\n")
-    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, shown)
+    assert exported.read_text(encoding="utf-8") == _exported(shown)
 
 
 def test_a_bug_in_the_writer_keeps_its_traceback(
@@ -718,6 +752,7 @@ def test_an_unusable_database_gives_1(capsys: Capsys) -> None:
         (b"", "the file is empty"),
         (b"\xef\xbb\xbf \r\n", "the file is empty"),
         ("Grüße".encode("latin-1"), "not a UTF-8 text file"),
+        (b"An: X\nBetreff:\n\nText", "there is no subject after 'Betreff:'"),
     ],
 )
 def test_an_unusable_file_gives_2_before_the_database_is_opened(

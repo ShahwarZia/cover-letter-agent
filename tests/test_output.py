@@ -1,6 +1,6 @@
 import pytest
 
-from cover_letter_agent.output import format_list, format_status
+from cover_letter_agent.output import format_letter, format_list, format_status
 from cover_letter_agent.workflow.runs import Letter
 from cover_letter_agent.writer.types import Paragraph
 
@@ -88,6 +88,7 @@ def test_a_run_without_a_job() -> None:
         problems=(),
         path="",
     )
+    assert format_letter(killed) == ""
     assert format_status(killed) == (
         "run killed, version 0: unfinished, stopped or still running in another window"
         "\nnext:\n  cover-letter retry killed\n  cover-letter discard killed"

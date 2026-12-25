@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from cover_letter_agent.heading import RECIPIENT, SUBJECT, split_heading
 from cover_letter_agent.workflow.state import Decision
 
 
@@ -82,21 +83,23 @@ def parse_args(argv: Sequence[str] | None) -> Args:
     approve = commands.add_parser("approve", help="export the letter")
     edit = commands.add_parser(
         "edit",
-        help="replace the letter with your own text",
+        help="change the company, the subject or the text",
         description=(
-            "Replace the letter with your own text. Start from "
-            "'cover-letter show RUN > letter.txt'. Leave out your name and address: "
-            "the export adds them. An edit is not an approval: you review the new "
-            "text again."
+            "Change the letter. Start from 'cover-letter show RUN > letter.txt'. The "
+            "company stands after 'An:', the subject after 'Betreff:', and the text "
+            "below the first empty line. If one of the three is not in the file, it "
+            "stays as it is. Leave out your name and address: the export adds them. "
+            "An edit is not an approval: you review the letter again."
         ),
     )
     send_back = commands.add_parser(
         "send-back",
         help="ask for a new draft and say what to change",
         description=(
-            "Ask for a new draft and say what to change. The model gets the letter "
-            "and your comment. If one of them holds your contact details, nothing is "
-            "sent and nothing is saved."
+            "Ask for a new draft and say what to change. The model gets the text of "
+            "the letter and your comment. If one of them holds your contact details, "
+            "nothing is sent and nothing is saved. The company and the subject stay "
+            "as they are: to change them, use 'edit'."
         ),
     )
     retry = commands.add_parser(
@@ -122,7 +125,7 @@ def parse_args(argv: Sequence[str] | None) -> Args:
         command.add_argument(
             "run_id", metavar="RUN", help="ID of the run, see 'cover-letter list'"
         )
-    edit.add_argument("file", metavar="FILE", type=Path, help="your text, in UTF-8")
+    edit.add_argument("file", metavar="FILE", type=Path, help="your letter, in UTF-8")
     send_back.add_argument(
         "comment", metavar="COMMENT", help="what to change, in quotes"
     )
@@ -146,15 +149,14 @@ def parse_args(argv: Sequence[str] | None) -> Args:
     if namespace.command == "approve":
         return DecideArgs(namespace.run_id, Decision(action="approve"))
     if namespace.command == "edit":
-        text = _read_letter(namespace.file)
-        return DecideArgs(namespace.run_id, Decision(action="edit", text=text))
+        return DecideArgs(namespace.run_id, _read_edit(namespace.file))
     if not namespace.comment.strip():
         send_back.error("COMMENT must not be empty")
     decision = Decision(action="send_back", text=namespace.comment)
     return DecideArgs(namespace.run_id, decision)
 
 
-def _read_letter(file: Path) -> str:
+def _read_edit(file: Path) -> Decision:
     try:
         # utf-8-sig drops the BOM that some Windows editors add, and read_text
         # turns their \r\n into \n.
@@ -163,8 +165,15 @@ def _read_letter(file: Path) -> str:
         raise LetterFileError(f"{file}: {exc.strerror}") from exc
     except UnicodeDecodeError as exc:
         raise LetterFileError(f"{file}: not a UTF-8 text file") from exc
-    # show ends the letter with a newline that doesn't belong to it.
-    text = text.rstrip()
-    if not text:
+    # show ends the letter with a newline that doesn't belong to it. And after an
+    # empty line at the top, the heading would count as text.
+    letter = text.strip()
+    if not letter:
         raise LetterFileError(f"{file}: the file is empty")
-    return text
+    heading, text = split_heading(letter)
+    subject = heading.get(SUBJECT)
+    if subject == ():
+        raise LetterFileError(f"{file}: there is no subject after '{SUBJECT}'")
+    return Decision(
+        action="edit", text=text, recipient=heading.get(RECIPIENT), subject=subject
+    )

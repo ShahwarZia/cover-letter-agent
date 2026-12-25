@@ -4,6 +4,8 @@ from typing import Literal, Self, TypedDict
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from cover_letter_agent.heading import new_recipient, new_subject
+from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.inputs.load import Inputs
 
 
@@ -13,17 +15,21 @@ class LetterState(TypedDict, total=False):
     ``total=False`` lets a step return only the fields it changes.
 
     A run saved by older code has no ``paragraphs``, ``gaps``, ``fixes`` and
-    ``decided``. So a step has to read these four with ``state.get()``.
+    ``decided``. So a step has to read these four with ``state.get()``. It has no
+    ``recipient`` and ``subject`` either, but the step ``check`` adds them.
     """
 
     run_id: str
     inputs: dict[str, object]  # the run's own copy, replaced at each decision
     changed: list[str]  # the inputs that the last decision found changed
-    version: int  # counts the texts: each draft, correction and edit adds 1
+    version: int  # counts the letters: each draft, correction and edit adds 1
     decided: int  # the version of your last decision, 0 before the first one
     fixes: int  # how often the writer has tried to correct the last draft
-    text: str  # the whole letter
-    # From the writer. Both empty after an edit, because the text is yours then:
+    # The heading. It comes from the job ad, and after that only an edit changes it.
+    recipient: list[str]  # the company and its address, can be empty
+    subject: list[str]
+    text: str  # the letter below the heading
+    # From the writer. Both empty once you have changed the text, because it's yours:
     paragraphs: list[dict[str, object]]  # each with its facts
     gaps: list[str]  # what the ad asks for and no fact shows
     comment: str  # from the last send back
@@ -37,13 +43,15 @@ def new_state(run_id: str, inputs: Inputs | None = None) -> LetterState:
 
     Only a run that was killed before its first step has no ``inputs``.
     """
-    return {
+    state: LetterState = {
         "run_id": run_id,
         "inputs": {} if inputs is None else inputs.model_dump(mode="json"),
         "changed": [],
         "version": 0,
         "decided": 0,
         "fixes": 0,
+        "recipient": [],
+        "subject": [],
         "text": "",
         "paragraphs": [],
         "gaps": [],
@@ -52,23 +60,41 @@ def new_state(run_id: str, inputs: Inputs | None = None) -> LetterState:
         "action": "",
         "path": "",
     }
+    return state if inputs is None else state | new_heading(inputs.job)
+
+
+def new_heading(job: Job) -> LetterState:
+    return {"recipient": new_recipient(job), "subject": new_subject(job)}
 
 
 class Decision(BaseModel):
-    """The answer to a review. ``text`` is the new letter or the comment."""
+    """The answer to a review. ``text`` is the new letter or the comment.
+
+    An edit can change the text, the company and the subject. A part that is empty
+    (the text) or None (the other two) stays as it is.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     action: Literal["approve", "edit", "send_back"]
     text: str = ""
+    recipient: tuple[str, ...] | None = None
+    subject: tuple[str, ...] | None = None
 
     @model_validator(mode="after")
-    def _check_text(self) -> Self:
+    def _check_parts(self) -> Self:
         has_text = bool(self.text.strip())
+        has_heading = self.recipient is not None or self.subject is not None
         if self.action == "approve" and has_text:
             raise ValueError("approve takes no text")
-        if self.action != "approve" and not has_text:
-            raise ValueError(f"{self.action} needs a text")
+        if self.action == "send_back" and not has_text:
+            raise ValueError("send_back needs a text")
+        if self.action != "edit" and has_heading:
+            raise ValueError(f"{self.action} takes no heading")
+        if self.action == "edit" and not (has_text or has_heading):
+            raise ValueError("edit needs a text or a heading")
+        if self.subject == ():
+            raise ValueError("the subject is empty")
         return self
 
 
