@@ -16,6 +16,7 @@ REQUEST = LetterRequest(
     places={},
     previous="",
     comment="",
+    problems=(),
 )
 DRAFT = Draft(
     paragraphs=(
@@ -38,3 +39,9 @@ async def test_the_comment_is_the_last_paragraph() -> None:
     draft = await FakeWriter().write(replace(REQUEST, comment="Bitte kürzer."))
     comment = Paragraph(facts=("F1",), text="[Kommentar: Bitte kürzer.]")
     assert draft.paragraphs == (*DRAFT.paragraphs, comment)
+
+
+async def test_a_correction_shows_that_it_is_one() -> None:
+    draft = await FakeWriter().write(replace(REQUEST, problems=("401 words",)))
+    corrected = Paragraph(facts=("F1",), text="[Korrigiert]")
+    assert draft.paragraphs == (*DRAFT.paragraphs, corrected)

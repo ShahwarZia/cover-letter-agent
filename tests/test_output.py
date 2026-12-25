@@ -50,6 +50,7 @@ def test_a_review_shows_the_facts_and_the_gaps(
     [
         ("draft", 1, "the new letter wasn't written, version 1 is still saved"),
         ("check", 2, "the letter wasn't checked, version 2 is saved"),
+        ("fix", 1, "the letter wasn't corrected, version 1 is still saved"),
         ("export", 1, "the letter wasn't exported, version 1 is still saved"),
     ],
 )

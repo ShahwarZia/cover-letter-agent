@@ -15,7 +15,7 @@ from cover_letter_agent.workflow.state import (
     LetterState,
     new_state,
 )
-from cover_letter_agent.workflow.steps import LetterSteps
+from cover_letter_agent.workflow.steps import LetterSteps, after_check
 from cover_letter_agent.writer.fake import FakeWriter
 
 pytestmark = pytest.mark.anyio
@@ -33,7 +33,7 @@ def exported(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def graph(exported: Path) -> LetterGraph:
-    steps = LetterSteps(lambda job: FakeWriter(), exported.parent)
+    steps = LetterSteps(lambda job: FakeWriter(), exported.parent, print)
     return build_graph(steps, InMemorySaver())
 
 
@@ -135,3 +135,12 @@ async def test_an_invalid_answer_exports_nothing(
 def test_only_the_review_leads_to_export(graph: LetterGraph) -> None:
     edges = graph.get_graph().edges
     assert {edge.source for edge in edges if edge.target == "export"} == {"review"}
+
+
+def test_a_run_from_before_the_correction_can_be_corrected() -> None:
+    """It doesn't have the number of corrections yet."""
+    old: LetterState = {
+        "paragraphs": [{"facts": ["F1"], "text": "Seit 2018 baue ich Webanwendungen."}],
+        "problems": ["paragraph 1: the number 2018 is not in any fact"],
+    }
+    assert after_check(old) == "fix"

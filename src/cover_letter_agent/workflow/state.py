@@ -12,14 +12,15 @@ class LetterState(TypedDict, total=False):
 
     ``total=False`` lets a step return only the fields it changes.
 
-    A run saved by older code has no ``paragraphs`` and no ``gaps``. So a step has
-    to read these two with ``state.get()``.
+    A run saved by older code has no ``paragraphs``, ``gaps`` and ``fixes``. So a
+    step has to read these three with ``state.get()``.
     """
 
     run_id: str
     inputs: dict[str, object]  # the run's own copy, replaced at each decision
     changed: list[str]  # the inputs that the last decision found changed
-    version: int  # counts the texts: each draft and each edit adds 1
+    version: int  # counts the texts: each draft, correction and edit adds 1
+    fixes: int  # how often the writer has tried to correct the last draft
     text: str  # the whole letter
     # From the writer. Both empty after an edit, because the text is yours then:
     paragraphs: list[dict[str, object]]  # each with its facts
@@ -40,6 +41,7 @@ def new_state(run_id: str, inputs: Inputs | None = None) -> LetterState:
         "inputs": {} if inputs is None else inputs.model_dump(mode="json"),
         "changed": [],
         "version": 0,
+        "fixes": 0,
         "text": "",
         "paragraphs": [],
         "gaps": [],

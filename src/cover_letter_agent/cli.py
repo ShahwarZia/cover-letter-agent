@@ -1,7 +1,9 @@
 """``cover-letter``: draft a letter, review it, export it once it is approved.
 
 ``cover-letter draft REF`` lets a model draft a letter for a job ad of the BA, from
-your ``me.toml`` and the languages in your profile. ``.env`` says which model.
+your ``me.toml`` and the languages in your profile. ``.env`` says which model. The
+code compares the letter with your facts, and if it finds problems, the model gets
+one try to correct them.
 ``draft --sample`` uses a fictional person and ad instead, and no model. ``list``
 shows the letters that are not exported yet and ``show RUN`` prints a letter again.
 A review ends in one of three ways: ``approve RUN`` exports the letter, ``edit RUN
@@ -143,7 +145,7 @@ def _open_runs() -> AbstractAsyncContextManager[LetterRuns]:
     def refresh(inputs: Inputs) -> Inputs:
         return refresh_inputs(inputs, profile_file(), me_file())
 
-    return open_runs(runs_db(), letters_folder(), _pick_writer, refresh)
+    return open_runs(runs_db(), letters_folder(), _pick_writer, refresh, _report)
 
 
 def _pick_writer(job: Job) -> Writer:

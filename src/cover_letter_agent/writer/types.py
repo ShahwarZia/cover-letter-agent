@@ -22,9 +22,12 @@ class LetterRequest:
     languages: tuple[Language, ...]
     facts: dict[str, str]  # by ID: F1, F2, ...
     places: dict[str, Place]  # by the same IDs, but empty for an old run
-    # Both empty for the first draft:
-    previous: str  # the paragraphs of the last letter
-    comment: str  # what to change in them
+    # The paragraphs of the last letter, empty for the first draft. For a correction
+    # each one comes with its number and its facts, see with_facts() in prompt.py.
+    previous: str
+    # What to change in them, never both:
+    comment: str  # yours, from a send back
+    problems: tuple[str, ...]  # what the check found, for a correction
 
 
 class Paragraph(BaseModel):

@@ -34,6 +34,7 @@ REQUEST = LetterRequest(
     places={},
     previous="",
     comment="",
+    problems=(),
 )
 
 

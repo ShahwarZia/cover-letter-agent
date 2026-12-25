@@ -52,6 +52,7 @@ def _what_failed(letter: Letter) -> str:
     return {
         "draft": f"the new letter wasn't written, {saved} still saved",
         "check": f"the letter wasn't checked, {saved} saved",
+        "fix": f"the letter wasn't corrected, {saved} still saved",
         "export": f"the letter wasn't exported, {saved} still saved",
     }[letter.failed_step]
 

@@ -5,8 +5,13 @@ from job_match_agent.profile import Language
 
 from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.inputs.me import Place
-from cover_letter_agent.writer.prompt import all_facts, system_prompt, user_prompt
-from cover_letter_agent.writer.types import LetterRequest
+from cover_letter_agent.writer.prompt import (
+    all_facts,
+    system_prompt,
+    user_prompt,
+    with_facts,
+)
+from cover_letter_agent.writer.types import LetterRequest, Paragraph
 
 WORK = Place(kind="work", employer="Muster Web GmbH")
 REQUEST = LetterRequest(
@@ -38,6 +43,7 @@ REQUEST = LetterRequest(
     },
     previous="",
     comment="",
+    problems=(),
 )
 PROMPT = """\
 Job: Softwareentwickler (m/w/d)
@@ -93,6 +99,40 @@ def test_a_send_back_adds_the_last_letter_and_the_comment() -> None:
         "Write it again and do what is asked. Keep what is fine. If the applicant's "
         "comment and a rule about length, content or sound disagree, the comment wins. "
         "Everything must still be true. The letter has 8 words now."
+    )
+
+
+def test_a_correction_adds_the_problems_and_the_facts_of_each_paragraph() -> None:
+    paragraphs = [
+        Paragraph(facts=("F1", "F4"), text="Seit 2018 baue ich Formulare."),
+        Paragraph(facts=("F2",), text="Ich lerne Rust."),
+    ]
+    request = replace(
+        REQUEST,
+        previous=with_facts(paragraphs),
+        problems=(
+            "paragraph 1: the number 2018 is not in any fact of Muster Web",
+            "401 words, more than the limit of 400",
+        ),
+    )
+    assert user_prompt(request) == (
+        f"{PROMPT}\n\n"
+        "<letter>\n"
+        '<paragraph number="1" facts="F1, F4">\n'
+        "Seit 2018 baue ich Formulare.\n"
+        "</paragraph>\n"
+        '<paragraph number="2" facts="F2">\n'
+        "Ich lerne Rust.\n"
+        "</paragraph>\n"
+        "</letter>\n\n"
+        "This letter goes back to you. A program checked it and found these problems:\n"
+        "- paragraph 1: the number 2018 is not in any fact of Muster Web\n"
+        "- 401 words, more than the limit of 400\n"
+        "Correct only these problems. Keep every other sentence word for word, and add "
+        "nothing new. If another fact shows what a paragraph says, add the ID of that "
+        "fact to the paragraph. If no fact shows it, write only what the facts say, or "
+        "leave it out. Answer with all paragraphs, also with those that have no "
+        "problem."
     )
 
 

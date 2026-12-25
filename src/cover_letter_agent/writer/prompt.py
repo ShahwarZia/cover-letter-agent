@@ -7,7 +7,7 @@ from job_match_agent.language import Level, level_from_text, profile_levels
 from job_match_agent.profile import Language
 
 from cover_letter_agent.inputs.me import Place
-from cover_letter_agent.writer.types import LetterRequest
+from cover_letter_agent.writer.types import LetterRequest, Paragraph
 
 _RULES = Path(__file__).parent / "prompt.md"
 LANGUAGES_ID = "L1"
@@ -32,14 +32,26 @@ def system_prompt(languages: Sequence[Language]) -> str:
 
 
 def user_prompt(request: LetterRequest) -> str:
-    """The job ad and the facts. For a send back also the last letter."""
+    """The job ad and the facts. For a new try also the last letter."""
     job = request.job
     parts = [
         f"Job: {job.title}\nCompany: {job.employer}",
         f"<ad>\n{job.text}\n</ad>",
         f"<facts>\n{_by_place(request)}\n</facts>",
     ]
-    if request.comment:
+    if request.problems:
+        problems = "\n".join(f"- {problem}" for problem in request.problems)
+        parts += [
+            f"<letter>\n{request.previous}\n</letter>",
+            "This letter goes back to you. A program checked it and found these "
+            f"problems:\n{problems}\n"
+            "Correct only these problems. Keep every other sentence word for word, and "
+            "add nothing new. If another fact shows what a paragraph says, add the ID "
+            "of that fact to the paragraph. If no fact shows it, write only what the "
+            "facts say, or leave it out. Answer with all paragraphs, also with those "
+            "that have no problem.",
+        ]
+    elif request.comment:
         parts += [
             f"<letter>\n{request.previous}\n</letter>",
             "This letter goes back to you:\n"
@@ -50,6 +62,19 @@ def user_prompt(request: LetterRequest) -> str:
             f"{len(request.previous.split())} words now.",
         ]
     return "\n\n".join(parts)
+
+
+def with_facts(paragraphs: Sequence[Paragraph]) -> str:
+    """The last letter for a correction: a problem names a paragraph by its number.
+
+    With the facts of each one. Otherwise the model has to guess them again, also for
+    the paragraphs that it should keep.
+    """
+    return "\n".join(
+        f'<paragraph number="{number}" facts="{", ".join(paragraph.facts)}">\n'
+        f"{paragraph.text}\n</paragraph>"
+        for number, paragraph in enumerate(paragraphs, start=1)
+    )
 
 
 def all_facts(facts: dict[str, str], languages: Sequence[Language]) -> dict[str, str]:

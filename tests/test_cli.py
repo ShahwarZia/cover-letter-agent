@@ -82,19 +82,24 @@ def client(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class FakeService:
-    """The service with the models. All of them write the same letter."""
+    """The service with the models. All of them write LETTER."""
 
     def __init__(self) -> None:
         self.status = 200
+        self.years: list[int] = []  # what the next letters say instead of 2019
         self.prompts: list[str] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         _, prompt = json.loads(request.content)["messages"]
         self.prompts.append(prompt["content"])
+        year = self.years.pop(0) if self.years else 2019
         answer = {
             "gaps": ["NestJS", "React"],
             "paragraphs": [
-                {"facts": ["F1", "F2"], "text": "Seit 2019 baue ich Webanwendungen."},
+                {
+                    "facts": ["F1", "F2"],
+                    "text": f"Seit {year} baue ich Webanwendungen.",
+                },
                 {
                     "facts": ["F4"],
                     "text": "Meinen Bachelor habe ich in Berlin gemacht.",
@@ -263,15 +268,38 @@ def test_decisions_use_my_files_as_they_are_now(
     assert "030 23125999" in exported.read_text(encoding="utf-8")
 
 
-def test_a_false_claim_is_a_problem_but_does_not_block_the_approval(
-    my_run_id: str, capsys: Capsys
+@pytest.mark.usefixtures("my_files")
+def test_the_model_corrects_a_false_claim(service: FakeService, capsys: Capsys) -> None:
+    service.years = [2018]
+    assert main(["draft", REF]) == 0
+    out, err = capsys.readouterr()
+    assert out == LETTER
+    problem = "paragraph 1: the number 2018 is not in any fact of Muster Web"
+    assert err.startswith(
+        "asking first ...\n"
+        "the check found problems in version 1, now correcting them:\n"
+        f"  {problem}\n"
+        "asking first ...\n"
+        "\nrun "
+    )
+    assert ", version 2: waiting for your decision\n" in err
+    assert "\nproblems: none\n" in err
+
+    _, correction = service.prompts
+    assert "\nSeit 2018 baue ich Webanwendungen.\n" in correction
+    assert f"\n- {problem}\n" in correction
+
+
+def test_a_claim_that_stays_false_does_not_block_the_approval(
+    my_run_id: str, service: FakeService, capsys: Capsys
 ) -> None:
-    """The model writes 2019 again, but now my facts say 2020."""
+    """The model writes 2019 in each letter, but now my facts say 2020."""
     _change(me_file(), "Von 2019", "Von 2020")
     assert main(["send-back", my_run_id, "Bitte kürzer."]) == 0
     assert (
         "\nproblem: paragraph 1: the number 2019 is not in any fact of Muster Web\n"
     ) in capsys.readouterr().err
+    assert len(service.prompts) == 3  # two drafts and one correction
     assert main(["approve", my_run_id]) == 0
 
 

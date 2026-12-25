@@ -13,6 +13,8 @@ class FakeWriter:
         texts = [intro, fact]
         if request.comment:
             texts.append(f"[Kommentar: {request.comment}]")
+        if request.problems:
+            texts.append("[Korrigiert]")
         return Draft(
             # Each one names the fact, because without one the check finds a problem.
             paragraphs=tuple(Paragraph(facts=(fact_id,), text=text) for text in texts),

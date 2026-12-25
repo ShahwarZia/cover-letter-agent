@@ -23,7 +23,7 @@ from cover_letter_agent.workflow.state import (
     LetterState,
     new_state,
 )
-from cover_letter_agent.workflow.steps import LetterSteps
+from cover_letter_agent.workflow.steps import MAX_FIXES, LetterSteps, Report
 from cover_letter_agent.writer.types import Paragraph, PickWriter, WriterError
 
 # failed: a step ended with an error.
@@ -50,7 +50,7 @@ class Letter:
     paragraphs: tuple[Paragraph, ...] = ()  # with the facts of each
     gaps: tuple[str, ...] = ()  # what the ad asks for and no fact shows
     changed: tuple[str, ...] = ()  # "profile", "me": changed at the last decision
-    failed_step: str = ""  # "draft", "check" or "export", only if status is "failed"
+    failed_step: str = ""  # "draft", "check", "fix" or "export", only if it failed
 
     @property
     def takes_decision(self) -> bool:
@@ -128,7 +128,7 @@ class LetterRuns:
         self._refresh = refresh
 
     async def start(self, inputs: Inputs) -> Letter:
-        """Drafts and checks a new letter, up to its first review.
+        """Drafts, checks and maybe corrects a new letter, up to its first review.
 
         The run saves a copy of ``inputs``. Each decision replaces it.
         Raises ``StepError``. The run is saved then too, so it can be retried.
@@ -256,9 +256,14 @@ class LetterRuns:
         ``as_node="draft"`` tells LangGraph to go on as if the draft had just
         finished. Not "check": if that step failed, it would be skipped, and the
         letter would reach the review without a check.
+
+        ``fixes`` is at its limit then, so that the check doesn't lead to a
+        correction. Otherwise an approval would export a letter that you have never
+        seen.
         """
+        update: LetterState = {"fixes": MAX_FIXES}
         with tracing_context(enabled=False):
-            await self._graph.aupdate_state(_config(run_id), None, as_node="draft")
+            await self._graph.aupdate_state(_config(run_id), update, as_node="draft")
         await self._run(run_id, None)
 
     async def _run(
@@ -288,18 +293,19 @@ def _refuse_contact_details(where: str, text: str, contacts: Sequence[Contact]) 
 
 @asynccontextmanager
 async def open_runs(
-    db: Path, letters: Path, pick_writer: PickWriter, refresh: Refresh
+    db: Path, letters: Path, pick_writer: PickWriter, refresh: Refresh, report: Report
 ) -> AsyncGenerator[LetterRuns]:
     """Opens the file with the saved runs. A missing file is created.
 
-    Raises ``DataFolderError``.
+    ``report`` gets some lines when the writer has to correct a letter. Raises
+    ``DataFolderError``.
     """
     try:
         db.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise DataFolderError(str(exc)) from exc
     async with AsyncSqliteSaver.from_conn_string(str(db)) as saver:
-        graph = build_graph(LetterSteps(pick_writer, letters), saver)
+        graph = build_graph(LetterSteps(pick_writer, letters, report), saver)
         yield LetterRuns(graph, saver, pick_writer, refresh)
 
 

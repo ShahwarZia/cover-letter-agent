@@ -1,1 +1,1 @@
-"""The approval workflow: draft, check, review, export."""
+"""The approval workflow: draft, check, fix, review, export."""
