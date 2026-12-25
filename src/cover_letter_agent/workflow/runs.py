@@ -1,6 +1,6 @@
 """Saved runs: start, show, decide on, retry or discard one, and list the open ones."""
 
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Iterable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +15,7 @@ from langsmith import tracing_context
 from cover_letter_agent.export import ExportError
 from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.inputs.load import Inputs
+from cover_letter_agent.inputs.me import Contact
 from cover_letter_agent.workflow.graph import LetterGraph, build_graph
 from cover_letter_agent.workflow.state import (
     Answer,
@@ -22,11 +23,11 @@ from cover_letter_agent.workflow.state import (
     LetterState,
     new_state,
 )
-from cover_letter_agent.workflow.steps import LetterSteps
-from cover_letter_agent.writer import Writer, WriterError
+from cover_letter_agent.workflow.steps import MAX_FIXES, LetterSteps, Report
+from cover_letter_agent.writer.types import Paragraph, PickWriter, WriterError
 
 # failed: a step ended with an error.
-# unfinished: no error, so the process was killed or still runs in another window.
+# unfinished: no error, so it was stopped or killed, or it still runs in another window.
 type Status = Literal["waiting", "exported", "failed", "unfinished"]
 
 # Takes the inputs of a run and returns them as they are now. A function, so that
@@ -45,16 +46,22 @@ class Letter:
     text: str
     problems: tuple[str, ...]
     path: str  # of the exported file, empty before
+    # Both empty after an edit and for a run saved before a model wrote the letters:
+    paragraphs: tuple[Paragraph, ...] = ()  # with the facts of each
+    gaps: tuple[str, ...] = ()  # what the ad asks for and no fact shows
     changed: tuple[str, ...] = ()  # "profile", "me": changed at the last decision
-    failed_step: str = ""  # "draft", "check" or "export", only if status is "failed"
+    decided: int = 0  # the version of your last decision, 0 before the first one
+    failed_step: str = ""  # "draft", "check", "fix" or "export", only if it failed
 
     @property
     def takes_decision(self) -> bool:
-        """After a failed step the last text is still saved, if there was one.
+        """After a failed or stopped step the last text is still saved, if any.
 
-        Not for an unfinished run: it may still run in another window.
+        An unfinished run may still run in another window. Then your decision counts
+        for the last text, and when the other window is done, its new letter waits
+        for a review.
         """
-        return self.status == "waiting" or (self.status == "failed" and self.text != "")
+        return self.status != "exported" and self.text != ""
 
 
 class UnknownRunError(Exception):
@@ -66,11 +73,42 @@ class NoDecisionError(Exception):
     """The run can't take a decision. The message says what it takes instead."""
 
     def __init__(self, letter: Letter) -> None:
-        reason = {
-            "failed": "has no letter yet, retry or discard it",
-            "unfinished": "is unfinished, retry or discard it",
-        }.get(letter.status, f"is {letter.status}, not waiting for a decision")
+        if letter.status == "exported":
+            reason = "is exported, not waiting for a decision"
+        else:
+            reason = "has no letter yet, retry or discard it"
         super().__init__(f"run {letter.run_id!r} {reason}")
+
+
+class NotReviewedError(Exception):
+    """You approve a letter that is newer than your last decision.
+
+    For example letter 2, if you sent letter 1 back and pressed Ctrl+C before you saw
+    letter 2. ``letter`` waits for its review now, so the next approval exports it.
+
+    A failed or stopped run from older code doesn't say which letter you decided on
+    last. So it shows its letter first too.
+    """
+
+    def __init__(self, letter: Letter) -> None:
+        super().__init__(
+            f"version {letter.version} was not exported, because you haven't reviewed "
+            "it yet. Read it, then approve it again"
+        )
+        self.letter = letter
+
+
+class ContactDetailsError(Exception):
+    """A send back would give your contact details to the model.
+
+    The message names the fields, never their values.
+    """
+
+    def __init__(self, where: str, fields: Iterable[str]) -> None:
+        super().__init__(
+            f"{where} holds your contact details ({', '.join(fields)}), and they must "
+            "not go to a model. Take them out first"
+        )
 
 
 class NothingToRetryError(Exception):
@@ -99,14 +137,19 @@ class LetterRuns:
     """Get one from ``open_runs``."""
 
     def __init__(
-        self, graph: LetterGraph, saver: AsyncSqliteSaver, refresh: Refresh
+        self,
+        graph: LetterGraph,
+        saver: AsyncSqliteSaver,
+        pick_writer: PickWriter,
+        refresh: Refresh,
     ) -> None:
         self._graph = graph
         self._saver = saver
+        self._pick_writer = pick_writer
         self._refresh = refresh
 
     async def start(self, inputs: Inputs) -> Letter:
-        """Drafts and checks a new letter, up to its first review.
+        """Drafts, checks and maybe corrects a new letter, up to its first review.
 
         The run saves a copy of ``inputs``. Each decision replaces it.
         Raises ``StepError``. The run is saved then too, so it can be retried.
@@ -120,7 +163,8 @@ class LetterRuns:
         if snapshot.created_at is None:
             raise UnknownRunError(run_id)
         # The first save of a run holds no values yet. If the process is killed
-        # right after it, that is all there is.
+        # right after it, that is all there is. And a run saved by older code
+        # lacks the fields that came later.
         state = new_state(run_id) | cast(LetterState, snapshot.values)
         inputs = state["inputs"]
         # Never show the saved error itself: after a bug its text can quote
@@ -143,7 +187,10 @@ class LetterRuns:
             text=state["text"],
             problems=tuple(state["problems"]),
             path=state["path"],
+            paragraphs=tuple(map(Paragraph.model_validate, state["paragraphs"])),
+            gaps=tuple(state["gaps"]),
             changed=tuple(state["changed"]),
+            decided=state["decided"],
             failed_step=failed_steps[0] if status == "failed" else "",
         )
 
@@ -155,18 +202,32 @@ class LetterRuns:
         one.
 
         The run goes on with fresh inputs. If ``refresh`` raises an error, it
-        passes through, and nothing is saved: the run is as it was.
+        passes through, and nothing is saved: the run is as it was. The same goes
+        for the two checks of a send back: ``pick_writer`` can raise an error, and
+        contact details raise ``ContactDetailsError``.
 
-        A failed run goes back to the review first, with its last letter.
+        A failed or stopped run goes back to the review first, with its last letter.
+        An approval ends there with ``NotReviewedError`` if this letter is new.
         """
         letter = await self.get(run_id)
         if not letter.takes_decision:
             raise NoDecisionError(letter)
         snapshot = await self._graph.aget_state(_config(run_id))
-        inputs = self._refresh(Inputs.model_validate(snapshot.values["inputs"]))
+        saved = Inputs.model_validate(snapshot.values["inputs"])
+        inputs = self._refresh(saved)
+        if decision.action == "send_back":
+            # Only for its error. The step picks the writer that it uses.
+            self._pick_writer(inputs.job)
+            # Also the older copy, because the letter can still hold an old address.
+            contacts = (inputs.me.contact, saved.me.contact)
+            _refuse_contact_details("the letter", letter.text, contacts)
+            _refuse_contact_details("your comment", decision.text, contacts)
         answer = Answer(**decision.model_dump(), inputs=inputs)
-        if letter.status == "failed":
-            await self._back_to_review(run_id)
+        if letter.status != "waiting":
+            state = cast(LetterState, snapshot.values)
+            letter = await self._back_to_review(run_id, state)
+            if decision.action == "approve" and letter.version > letter.decided:
+                raise NotReviewedError(letter)
         return await self._run(run_id, Command(resume=answer.model_dump(mode="json")))
 
     async def retry(self, run_id: str) -> Letter:
@@ -215,16 +276,34 @@ class LetterRuns:
         letters = [await self.get(run_id) for run_id in dict.fromkeys(saved_ids)]
         return [letter for letter in letters if letter.status != "exported"]
 
-    async def _back_to_review(self, run_id: str) -> None:
-        """Lets a failed run wait at its review again, with the last letter.
+    async def _back_to_review(self, run_id: str, state: LetterState) -> Letter:
+        """Lets a failed or stopped run wait at its review, with the last letter.
 
         ``as_node="draft"`` tells LangGraph to go on as if the draft had just
         finished. Not "check": if that step failed, it would be skipped, and the
         letter would reach the review without a check.
+
+        ``state`` is the whole state from ``aget_state()``. LangGraph saves what a step
+        returns a moment before it saves the whole run. If the run was stopped in
+        between, an update of ``fixes`` alone would drop the new letter and take the
+        old one.
+
+        The update has its own ``task_id``. By default it takes the one of the step
+        that was stopped. If the update is stopped halfway too, the values of both
+        get mixed, and nothing can read the run any more.
+
+        ``fixes`` is at its limit then, so that the check doesn't lead to a
+        correction. Otherwise your decision would meet a letter that you have never
+        seen.
         """
         with tracing_context(enabled=False):
-            await self._graph.aupdate_state(_config(run_id), None, as_node="draft")
-        await self._run(run_id, None)
+            await self._graph.aupdate_state(
+                _config(run_id),
+                state | {"fixes": MAX_FIXES},
+                as_node="draft",
+                task_id=str(uuid4()),
+            )
+        return await self._run(run_id, None)
 
     async def _run(
         self, run_id: str, value: LetterState | Command[str] | None
@@ -245,21 +324,28 @@ class LetterRuns:
         return await self.get(run_id)
 
 
+def _refuse_contact_details(where: str, text: str, contacts: Sequence[Contact]) -> None:
+    fields = {field for contact in contacts for field in contact.found_in(text)}
+    if fields:
+        raise ContactDetailsError(where, sorted(fields))
+
+
 @asynccontextmanager
 async def open_runs(
-    db: Path, letters: Path, writer: Writer, refresh: Refresh
+    db: Path, letters: Path, pick_writer: PickWriter, refresh: Refresh, report: Report
 ) -> AsyncGenerator[LetterRuns]:
     """Opens the file with the saved runs. A missing file is created.
 
-    Raises ``DataFolderError``.
+    ``report`` gets some lines when the writer has to correct a letter. Raises
+    ``DataFolderError``.
     """
     try:
         db.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise DataFolderError(str(exc)) from exc
     async with AsyncSqliteSaver.from_conn_string(str(db)) as saver:
-        graph = build_graph(LetterSteps(writer, letters), saver)
-        yield LetterRuns(graph, saver, refresh)
+        graph = build_graph(LetterSteps(pick_writer, letters, report), saver)
+        yield LetterRuns(graph, saver, pick_writer, refresh)
 
 
 def _config(run_id: str) -> RunnableConfig:

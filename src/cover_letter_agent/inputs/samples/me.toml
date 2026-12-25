@@ -7,6 +7,17 @@ city = "10115 Berlin"
 email = "mara.beispiel@example.org"
 phone = "030 23125001"
 
-[facts]
+# Each fact stands under the place where it happened.
+[facts.work."Muster Web GmbH"]
 F1 = "Von 2022 bis 2025 habe ich bei der Muster Web GmbH als Softwareentwicklerin gearbeitet (Vue 3, TypeScript)."
 F2 = "Ich habe eine Webanwendung für die Terminplanung in Werkstätten mitentwickelt (Vue 3, Node.js, PostgreSQL)."
+
+[facts.own_projects]
+F3 = "Ich habe eine App gebaut, die Rezepte auf die Zahl der Personen umrechnet (Vue 3, TypeScript)."
+
+[facts.education]
+F4 = "Ich habe einen Bachelor in Medieninformatik."
+
+# How you work and what matters to you, each with an example.
+[facts.about_me]
+F5 = "Ich frage gern die Leute, die ein Programm später benutzen. Für die Terminplanung habe ich deshalb jeden Monat eine Werkstatt besucht."

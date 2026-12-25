@@ -5,7 +5,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Checkpointer
 
 from cover_letter_agent.workflow.state import LetterState
-from cover_letter_agent.workflow.steps import LetterSteps, after_review
+from cover_letter_agent.workflow.steps import LetterSteps, after_check, after_review
 
 type LetterGraph = CompiledStateGraph[LetterState, None, LetterState, LetterState]
 
@@ -15,12 +15,14 @@ def build_graph(steps: LetterSteps, saver: Checkpointer) -> LetterGraph:
     builder = StateGraph(LetterState)
     builder.add_node("draft", steps.draft)
     builder.add_node("check", steps.check)
+    builder.add_node("fix", steps.fix)
     builder.add_node("review", steps.review)
     builder.add_node("export", steps.export)
 
     builder.add_edge(START, "draft")
     builder.add_edge("draft", "check")
-    builder.add_edge("check", "review")
+    builder.add_conditional_edges("check", after_check, ["fix", "review"])
+    builder.add_edge("fix", "check")
     builder.add_conditional_edges(
         "review",
         after_review,

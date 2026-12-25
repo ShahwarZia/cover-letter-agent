@@ -3,9 +3,10 @@ from pathlib import Path
 
 import pytest
 
-from cover_letter_agent.inputs.me import Contact, Me, MeError, load_me
+from cover_letter_agent.inputs.me import Contact, Me, MeError, Place, load_me
 
-ME = """\
+WORK = '[facts.work."Muster Web GmbH"]'
+ME = f"""\
 [contact]
 name = "Mara Beispiel"
 street = "Musterweg 1"
@@ -13,10 +14,26 @@ city = "10115 Berlin"
 email = "mara.beispiel@example.org"
 phone = "030 23125001"
 
-[facts]
+{WORK}
 F1 = "Ich habe drei Jahre mit Vue 3 gearbeitet."
 F2 = "Ich habe für Werkstätten entwickelt."
+
+[facts.own_projects]
+F3 = "Ich habe eine App für Rezepte gebaut."
+
+[facts.education]
+F4 = "Ich habe einen Bachelor in Medieninformatik."
+
+[facts.about_me]
+F5 = "Ich frage gern die Leute, die ein Programm benutzen."
 """
+CONTACT = Contact(
+    name="Mara Beispiel",
+    street="Musterweg 1",
+    city="10115 Berlin",
+    email="mara.beispiel@example.org",
+    phone="030 23125001",
+)
 
 
 @pytest.fixture
@@ -41,24 +58,60 @@ def test_a_file_from_a_windows_editor(file: Path) -> None:
     file.write_bytes(b"\xef\xbb\xbf" + text.replace("\n", "\r\n").encode())
 
     assert load_me(file) == Me(
-        contact=Contact(
-            name="Mara Beispiel",
-            street="Musterweg 1",
-            city="10115 Berlin",
-            email="mara.beispiel@example.org",
-            phone="030 23125001",
-        ),
+        contact=CONTACT,
         facts={
             "F1": "Ich habe drei Jahre mit Vue 3 gearbeitet.",
             "F2": "Ich habe für Werkstätten entwickelt.",
+            "F3": "Ich habe eine App für Rezepte gebaut.",
+            "F4": "Ich habe einen Bachelor in Medieninformatik.",
+            "F5": "Ich frage gern die Leute, die ein Programm benutzen.",
+        },
+        places={
+            "F1": Place(kind="work", employer="Muster Web GmbH"),
+            "F2": Place(kind="work", employer="Muster Web GmbH"),
+            "F3": Place(kind="own_project"),
+            "F4": Place(kind="education"),
+            "F5": Place(kind="about_me"),
         },
     )
 
 
+@pytest.mark.parametrize(
+    ("text", "fields"),
+    [
+        ("Mit freundlichen Grüßen\n\nMara\nBeispiel", ["name"]),
+        ("MUSTERWEG 1, 10115  Berlin", ["street", "city"]),
+        ("Schreiben Sie an Mara.Beispiel@example.org.", ["email"]),
+        ("Meine Nummer ist 030 23125001.", ["phone"]),
+        ("Meine Nummer ist 030/231 25-001.", ["phone"]),
+        ("Meine Nummer ist +49 30 23125001.", ["phone"]),
+        ("Seit 2022 wohne ich in Berlin, nicht weit vom Musterweg 12.", []),
+    ],
+)
+def test_contact_details_are_found_however_they_are_written(
+    text: str, fields: list[str]
+) -> None:
+    assert CONTACT.found_in(text) == fields
+
+
+def test_a_phone_without_a_number_is_not_in_every_text() -> None:
+    contact = CONTACT.model_copy(update={"phone": "auf Anfrage"})
+    assert contact.found_in("Seit 2022 baue ich Webanwendungen.") == []
+
+
+def test_a_space_in_the_name_of_an_employer_loses_no_fact(file: Path) -> None:
+    again = '[facts.work."Muster Web GmbH "]'
+    file.write_bytes(_me("[facts.own_projects]", again))
+
+    me = load_me(file)
+    assert me.places["F1"] == me.places["F3"]
+    assert me.facts.keys() == me.places.keys() == {"F1", "F2", "F3", "F4", "F5"}
+
+
 def test_the_limits_themselves_are_fine(file: Path) -> None:
-    contact, _ = ME.split("[facts]")
+    contact, _ = ME.split(WORK)
     contact = contact.replace("Mara Beispiel", "x" * 100)
-    file.write_text(f"{contact}[facts]\n{_facts(30, 400)}", encoding="utf-8")
+    file.write_text(f"{contact}{WORK}\n{_facts(30, 400)}", encoding="utf-8")
 
     me = load_me(file)
     assert len(me.contact.name) == 100
@@ -66,6 +119,10 @@ def test_the_limits_themselves_are_fine(file: Path) -> None:
 
 
 WRONG_ID = "[key]: String should match pattern '^F[1-9][0-9]?$'"
+NO_PLACE = (
+    'facts: each fact must be a text under [facts.work."EMPLOYER"], '
+    "[facts.own_projects], [facts.education] or [facts.about_me]"
+)
 
 
 @pytest.mark.parametrize(
@@ -111,9 +168,35 @@ WRONG_ID = "[key]: String should match pattern '^F[1-9][0-9]?$'"
             id="no-facts",
         ),
         pytest.param(
-            (ME.split("F1")[0] + _facts(31, 1)).encode(),
+            _me("F1", f"{_facts(26, 1)}\nF1"),
             "facts: Dictionary should have at most 30 items after validation, not more",
-            id="31-facts",
+            id="31-facts-in-four-tables",
+        ),
+        pytest.param(_me(WORK, "[facts]"), NO_PLACE, id="old-format"),
+        pytest.param(_me(WORK, "[facts.work]"), NO_PLACE, id="no-employer"),
+        pytest.param(_me("Muster Web GmbH", " "), NO_PLACE, id="employer-without-name"),
+        pytest.param(
+            _me('"Muster Web GmbH"', "Muster.de"),
+            NO_PLACE,
+            id="employer-without-quotes",
+        ),
+        pytest.param(_me("work.", ""), NO_PLACE, id="employer-in-the-wrong-table"),
+        pytest.param(_me("own_projects", "projects"), NO_PLACE, id="unknown-place"),
+        pytest.param(_me("F4", "F1"), "facts: there twice: F1", id="id-in-two-tables"),
+        pytest.param(
+            _me("F2", "F1"),
+            "this key or table is there twice (at line 10, column 44)",
+            id="id-twice-in-one-table",
+        ),
+        pytest.param(
+            _me("[facts.education]", WORK),
+            "this key or table is there twice (at line 15, column 30)",
+            id="employer-twice",
+        ),
+        pytest.param(
+            b'facts.work = {"Muster" = {}, "Muster" = {}}',
+            "this key or table is there twice (at line 1, column 43)",
+            id="employer-twice-in-one-line",
         ),
     ],
 )
@@ -126,5 +209,7 @@ def test_an_error_names_the_place_but_no_value(
     with pytest.raises(MeError) as caught:
         load_me(file)
     assert str(caught.value) == f"{file}: {problem}"
-    # Not even a traceback shows a value.
-    assert "Mara" not in "".join(traceback.format_exception(caught.value))
+    # Not even a traceback shows a value or an employer.
+    shown = "".join(traceback.format_exception(caught.value))
+    assert "Mara" not in shown
+    assert "Muster" not in shown

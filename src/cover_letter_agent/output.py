@@ -6,7 +6,10 @@ from cover_letter_agent.workflow.runs import Letter
 
 
 def format_status(letter: Letter) -> str:
-    """Where the run stands and the next commands. For a review also the problems."""
+    """Where the run stands and the next commands.
+
+    For a review also what helps you to decide: the facts, the gaps, the problems.
+    """
     if letter.status == "exported":
         status = f"exported to {letter.path}"
     elif letter.status == "failed":
@@ -23,11 +26,22 @@ def format_status(letter: Letter) -> str:
     if letter.status == "failed":
         lines.append(_what_failed(letter))
     if letter.status == "waiting":
+        if letter.paragraphs:
+            lines += _facts_and_gaps(letter)
         problems = [f"problem: {problem}" for problem in letter.problems]
         lines += problems or ["problems: none"]
     if letter.status != "exported":
         lines += ["next:", *_next_commands(letter)]
     return "\n".join(lines)
+
+
+def _facts_and_gaps(letter: Letter) -> list[str]:
+    facts = " | ".join(
+        f"paragraph {number}: {', '.join(paragraph.facts) or 'none'}"
+        for number, paragraph in enumerate(letter.paragraphs, start=1)
+    )
+    gaps = ", ".join(letter.gaps) or "nothing"
+    return [f"facts: {facts}", f"not in your facts: {gaps}"]
 
 
 def _what_failed(letter: Letter) -> str:
@@ -38,6 +52,7 @@ def _what_failed(letter: Letter) -> str:
     return {
         "draft": f"the new letter wasn't written, {saved} still saved",
         "check": f"the letter wasn't checked, {saved} saved",
+        "fix": f"the letter wasn't corrected, {saved} still saved",
         "export": f"the letter wasn't exported, {saved} still saved",
     }[letter.failed_step]
 

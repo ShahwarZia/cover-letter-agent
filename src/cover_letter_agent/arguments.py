@@ -62,8 +62,9 @@ def parse_args(argv: Sequence[str] | None) -> Args:
         "draft",
         help="draft a letter for a job ad",
         description=(
-            "Draft a letter for a job ad of the BA, from your profile and your "
-            "me.toml. If one of them can't be used, no run is saved."
+            "Let a model draft a letter for a job ad of the BA, from your me.toml "
+            "and the languages in your profile. The settings for the model are in "
+            ".env, see .env.example. If one of these can't be used, no run is saved."
         ),
     )
     job = draft.add_mutually_exclusive_group(required=True)
@@ -74,7 +75,7 @@ def parse_args(argv: Sequence[str] | None) -> Args:
     job.add_argument(
         "--sample",
         action="store_true",
-        help="use a fictional person and ad: no network, none of your files",
+        help="use a fictional person and ad: no model, no network, none of your files",
     )
     commands.add_parser("list", help="list the letters that are not exported yet")
     show = commands.add_parser("show", help="print a letter")
@@ -90,7 +91,13 @@ def parse_args(argv: Sequence[str] | None) -> Args:
         ),
     )
     send_back = commands.add_parser(
-        "send-back", help="ask for a new draft and say what to change"
+        "send-back",
+        help="ask for a new draft and say what to change",
+        description=(
+            "Ask for a new draft and say what to change. The model gets the letter "
+            "and your comment. If one of them holds your contact details, nothing is "
+            "sent and nothing is saved."
+        ),
     )
     retry = commands.add_parser(
         "retry",

@@ -1,14 +1,20 @@
-from collections.abc import Callable
+import asyncio
+import json
+import signal
+from collections.abc import Callable, Iterator
+from functools import partial
 from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Self
 
+import httpx
 import pytest
 from jobsuche_client import JobDetails, JobsucheError
 
 from cover_letter_agent.cli import main
 from cover_letter_agent.export import with_contact
 from cover_letter_agent.inputs.load import SAMPLES, load_sample
+from cover_letter_agent.llm.client import OpenAIChat
 from cover_letter_agent.paths import (
     data_folder,
     letters_folder,
@@ -16,14 +22,38 @@ from cover_letter_agent.paths import (
     profile_file,
     runs_db,
 )
-from cover_letter_agent.writer import LetterRequest, WriterError
+from cover_letter_agent.writer.types import (
+    Draft,
+    LetterRequest,
+    Paragraph,
+    WriterError,
+)
 
 type Capsys = pytest.CaptureFixture[str]
 
 SAMPLE = load_sample()
 CONTACT = SAMPLE.me.contact
 JOB = f"{SAMPLE.job.title}, {SAMPLE.job.employer}"
+SAMPLE_FACTS = (
+    "facts: paragraph 1: F1 | paragraph 2: F1\nnot in your facts: Kubernetes\n"
+)
 REF = "10000-1234567890-S"
+SETTINGS = """\
+LLM_BASE_URL=https://llm.example/v1
+LLM_MODEL=first,second
+LLM_API_KEY=xq7-Zw93
+"""
+LETTER = """\
+Sehr geehrte Damen und Herren,
+
+seit 2019 baue ich Webanwendungen.
+
+Meinen Bachelor habe ich in Berlin gemacht.
+
+Über eine Einladung zu einem Gespräch freue ich mich.
+
+Mit freundlichen Grüßen
+"""
 
 
 class FakeClient:
@@ -58,16 +88,70 @@ def client(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("cover_letter_agent.cli.JobsucheClient", FakeClient)
 
 
+class FakeService:
+    """The service with the models. All of them write LETTER."""
+
+    def __init__(self) -> None:
+        self.status = 200
+        self.years: list[int] = []  # what the next letters say instead of 2019
+        self.prompts: list[str] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        _, prompt = json.loads(request.content)["messages"]
+        self.prompts.append(prompt["content"])
+        year = self.years.pop(0) if self.years else 2019
+        answer = {
+            "gaps": ["NestJS", "React"],
+            "paragraphs": [
+                {
+                    "facts": ["F1", "F2"],
+                    "text": f"Seit {year} baue ich Webanwendungen.",
+                },
+                {
+                    "facts": ["F4"],
+                    "text": "Meinen Bachelor habe ich in Berlin gemacht.",
+                },
+            ],
+        }
+        choice = {"message": {"content": json.dumps(answer)}}
+        return httpx.Response(self.status, json={"choices": [choice]})
+
+
+@pytest.fixture
+def service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeService:
+    """The settings are in ``.env``, and the models answer."""
+    (tmp_path / ".env").write_text(SETTINGS)
+    service = FakeService()
+    client = partial(OpenAIChat, transport=httpx.MockTransport(service))
+    monkeypatch.setattr("cover_letter_agent.cli.OpenAIChat", client)
+    return service
+
+
 @pytest.fixture
 def my_files() -> None:
     """A profile and a me.toml that differ from the samples."""
-    for sample, file, old, new in [
-        ("profile.json", profile_file(), "Vue 3", "Svelte"),
-        ("me.toml", me_file(), "Mara", "Kim"),
+    for sample, file, changes in [
+        ("profile.json", profile_file(), [("C1", "B2")]),
+        ("me.toml", me_file(), [("Mara", "Kim"), ("Von 2022", "Von 2019")]),
     ]:
-        text = (SAMPLES / sample).read_text(encoding="utf-8")
         file.parent.mkdir()
-        file.write_text(text.replace(old, new), encoding="utf-8")
+        (SAMPLES / sample).copy(file)
+        for old, new in changes:
+            _change(file, old, new)
+
+
+def _change(file: Path, old: str, new: str) -> None:
+    text = file.read_text(encoding="utf-8")
+    assert old in text
+    file.write_text(text.replace(old, new), encoding="utf-8")
+
+
+@pytest.fixture
+def my_run_id(my_files: None, service: FakeService, capsys: Capsys) -> str:
+    """A letter for a real ad that waits for a decision."""
+    assert main(["draft", REF]) == 0
+    assert main(["list"]) == 0
+    return capsys.readouterr().out.splitlines()[-1].split()[0]
 
 
 @pytest.fixture
@@ -97,8 +181,33 @@ def _next_commands(run_id: str) -> str:
 
 def _let_the_writer_raise(patch: pytest.MonkeyPatch, error: Exception) -> None:
     class Writer:
-        async def write(self, request: LetterRequest) -> str:
+        async def write(self, request: LetterRequest) -> Draft:
             raise error
+
+    patch.setattr("cover_letter_agent.cli.FakeWriter", Writer)
+
+
+@pytest.fixture
+def ctrl_c() -> Iterator[None]:
+    """Turns Ctrl+C on. It is off if a script starts the tests with ``&``."""
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, before)
+
+
+def _press_ctrl_c_while_the_writer_works(
+    patch: pytest.MonkeyPatch, *drafts: Draft
+) -> None:
+    """After it has given ``drafts``. Needs the fixture ``ctrl_c``."""
+    left = list(drafts)
+
+    class Writer:
+        async def write(self, request: LetterRequest) -> Draft:
+            if left:
+                return left.pop(0)
+            signal.raise_signal(signal.SIGINT)
+            await asyncio.sleep(10)
+            raise AssertionError("Ctrl+C did nothing")
 
     patch.setattr("cover_letter_agent.cli.FakeWriter", Writer)
 
@@ -129,19 +238,31 @@ def test_draft_prints_the_letter_and_what_comes_next(capsys: Capsys) -> None:
     assert SAMPLE.job.title in drafted.out
     assert drafted.err == (
         f"\nrun {run_id}, version 1: waiting for your decision\n"
-        f"job: {JOB}\nproblems: none\n{_next_commands(run_id)}"
+        f"job: {JOB}\n{SAMPLE_FACTS}problems: none\n{_next_commands(run_id)}"
     )
     assert main(["show", run_id]) == 0
     assert capsys.readouterr() == drafted
 
 
 @pytest.mark.usefixtures("my_files")
-def test_draft_takes_a_real_ad_and_my_files(capsys: Capsys) -> None:
+def test_a_model_writes_the_letter_for_a_real_ad(
+    service: FakeService, capsys: Capsys
+) -> None:
     assert main(["draft", f" {REF} "]) == 0
     out, err = capsys.readouterr()
-    assert "Backend-Entwickler (m/w/d)" in out
-    assert "Svelte" in out
-    assert "\njob: Backend-Entwickler (m/w/d), Muster AG\n" in err
+    assert out == LETTER
+    assert err.startswith("asking first ...\n\nrun ")
+    assert (
+        "\njob: Backend-Entwickler (m/w/d), Muster AG\n"
+        "facts: paragraph 1: F1, F2 | paragraph 2: F4\n"
+        "not in your facts: NestJS, React\n"
+        "problems: none\n"
+    ) in err
+
+    [prompt] = service.prompts
+    assert "Job: Backend-Entwickler (m/w/d)\nCompany: Muster AG\n" in prompt
+    assert "F1: Von 2019 bis 2025 habe ich" in prompt
+    assert "Englisch gut" in prompt
 
     assert main(["list"]) == 0
     run_id = capsys.readouterr().out.split()[0]
@@ -150,35 +271,28 @@ def test_draft_takes_a_real_ad_and_my_files(capsys: Capsys) -> None:
     assert exported.read_text(encoding="utf-8").startswith("Kim Beispiel\n")
 
 
-def _change(file: Path, old: str, new: str) -> None:
-    text = file.read_text(encoding="utf-8")
-    assert old in text
-    file.write_text(text.replace(old, new), encoding="utf-8")
-
-
-@pytest.mark.usefixtures("my_files")
-def test_decisions_use_my_files_as_they_are_now(capsys: Capsys) -> None:
-    assert main(["draft", REF]) == 0
-    assert main(["list"]) == 0
-    run_id = capsys.readouterr().out.splitlines()[-1].split()[0]
-
-    _change(profile_file(), "Svelte", "Angular")
-    _change(me_file(), "Von 2022 bis 2025", "Seit 2022")
-    assert main(["send-back", run_id, "Bitte kürzer."]) == 0
+def test_decisions_use_my_files_as_they_are_now(
+    my_run_id: str, service: FakeService, capsys: Capsys
+) -> None:
+    _change(profile_file(), "B2", "A2")
+    _change(me_file(), "Von 2019 bis 2025", "Seit 2019")
+    assert main(["send-back", my_run_id, "Bitte kürzer."]) == 0
     sent_back = capsys.readouterr()
-    assert "Angular" in sent_back.out
-    assert "Seit 2022" in sent_back.out
+    assert "Englisch Grundkenntnisse" in service.prompts[-1]
+    assert "F1: Seit 2019 habe ich" in service.prompts[-1]
+    assert "The applicant's comment: Bitte kürzer.\n" in service.prompts[-1]
     assert "\nchanged and loaded again: profile, me.toml\n" in sent_back.err
-    assert main(["show", run_id]) == 0
-    assert capsys.readouterr() == sent_back
+    assert main(["show", my_run_id]) == 0
+    shown = capsys.readouterr()
+    assert (shown.out, f"asking first ...\n{shown.err}") == sent_back
 
     _change(me_file(), "030 23125001", "")
-    assert main(["approve", run_id]) == 1
+    assert main(["approve", my_run_id]) == 1
     _assert_one_error_line(capsys, "contact.phone: is empty")
 
     _change(me_file(), 'phone = ""', 'phone = "030 23125999"')
-    exported = letters_folder() / f"{run_id}.txt"
-    assert main(["approve", run_id]) == 0
+    exported = letters_folder() / f"{my_run_id}.txt"
+    assert main(["approve", my_run_id]) == 0
     assert capsys.readouterr() == (
         f"{exported}\n",
         "changed and loaded again: me.toml\n",
@@ -187,24 +301,139 @@ def test_decisions_use_my_files_as_they_are_now(capsys: Capsys) -> None:
 
 
 @pytest.mark.usefixtures("my_files")
-def test_a_sample_never_gets_my_files(run_id: str, capsys: Capsys) -> None:
+def test_the_model_corrects_a_false_claim(service: FakeService, capsys: Capsys) -> None:
+    service.years = [2018]
+    assert main(["draft", REF]) == 0
+    out, err = capsys.readouterr()
+    assert out == LETTER
+    problem = "paragraph 1: the number 2018 is not in any fact of Muster Web"
+    assert err.startswith(
+        "asking first ...\n"
+        "the check found problems in version 1, now correcting them:\n"
+        f"  {problem}\n"
+        "asking first ...\n"
+        "\nrun "
+    )
+    assert ", version 2: waiting for your decision\n" in err
+    assert "\nproblems: none\n" in err
+
+    _, correction = service.prompts
+    assert "\nSeit 2018 baue ich Webanwendungen.\n" in correction
+    assert f"\n- {problem}\n" in correction
+
+
+def test_a_claim_that_stays_false_does_not_block_the_approval(
+    my_run_id: str, service: FakeService, capsys: Capsys
+) -> None:
+    """The model writes 2019 in each letter, but now my facts say 2020."""
+    _change(me_file(), "Von 2019", "Von 2020")
+    assert main(["send-back", my_run_id, "Bitte kürzer."]) == 0
+    assert (
+        "\nproblem: paragraph 1: the number 2019 is not in any fact of Muster Web\n"
+    ) in capsys.readouterr().err
+    assert len(service.prompts) == 3  # two drafts and one correction
+    assert main(["approve", my_run_id]) == 0
+
+
+@pytest.mark.usefixtures("my_files")
+def test_a_sample_never_gets_my_files_or_a_model(
+    run_id: str, service: FakeService, monkeypatch: pytest.MonkeyPatch, capsys: Capsys
+) -> None:
     assert main(["send-back", run_id, "Bitte kürzer."]) == 0
     out, err = capsys.readouterr()
-    assert "Svelte" not in out
+    assert "Von 2022 bis 2025" in out
     assert "changed" not in err
+
+    with monkeypatch.context() as patch:
+        _let_the_writer_raise(patch, WriterError("the writer gave up"))
+        assert main(["send-back", run_id, "Bitte kürzer."]) == 1
+    assert main(["retry", run_id]) == 0
+    assert service.prompts == []
+
     assert main(["approve", run_id]) == 0
     exported = letters_folder() / f"{run_id}.txt"
     assert exported.read_text(encoding="utf-8").startswith("Mara Beispiel\n")
 
 
-@pytest.mark.usefixtures("my_files")
+def test_without_settings_draft_gives_1_before_it_loads_anything(
+    capsys: Capsys,
+) -> None:
+    """There are no files of mine either, but the settings come first."""
+    assert main(["draft", REF]) == 1
+    _assert_one_error_line(
+        capsys, "LLM_API_KEY: Field required", "Copy .env.example to "
+    )
+    assert not runs_db().exists()
+
+
+def test_only_a_new_draft_needs_the_settings(
+    my_run_id: str, tmp_path: Path, capsys: Capsys
+) -> None:
+    (tmp_path / ".env").unlink()
+    assert main(["show", my_run_id]) == 0
+    before = capsys.readouterr()
+
+    assert main(["send-back", my_run_id, "Bitte kürzer."]) == 1
+    _assert_one_error_line(capsys, "LLM_API_KEY: Field required")
+    assert main(["show", my_run_id]) == 0
+    assert capsys.readouterr() == before
+
+    file = tmp_path / "letter.txt"
+    file.write_text(LETTER, encoding="utf-8")
+    assert main(["edit", my_run_id, str(file)]) == 0
+    assert main(["approve", my_run_id]) == 0
+    assert main(["discard", my_run_id]) == 0
+
+
+def test_if_no_model_answers_the_run_can_be_retried(
+    my_run_id: str, service: FakeService, tmp_path: Path, capsys: Capsys
+) -> None:
+    service.status = 404
+    assert main(["send-back", my_run_id, "Bitte kürzer."]) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.startswith(
+        "asking first ...\n"
+        "first: HTTP 404, next: second\n"
+        "second: HTTP 404\n"
+        "cover-letter: error: no model gave a usable answer (first: HTTP 404, second: "
+        "HTTP 404). Check LLM_MODEL and LLM_BASE_URL in .env\n"
+        f"\nrun {my_run_id}, version 1: failed\n"
+    )
+
+    # Without the settings a retry changes nothing.
+    (tmp_path / ".env").unlink()
+    assert main(["retry", my_run_id]) == 1
+    _assert_one_error_line(capsys, "LLM_API_KEY: Field required")
+
+    (tmp_path / ".env").write_text(SETTINGS)
+    service.status = 200
+    assert main(["retry", my_run_id]) == 0
+    out, err = capsys.readouterr()
+    assert out == LETTER
+    assert f"\nrun {my_run_id}, version 2: waiting for your decision\n" in err
+
+
+def test_a_send_back_with_contact_details_reaches_no_model(
+    my_run_id: str, service: FakeService, tmp_path: Path, capsys: Capsys
+) -> None:
+    file = tmp_path / "letter.txt"
+    file.write_text(f"{LETTER}\nKim Beispiel\n", encoding="utf-8")
+    assert main(["edit", my_run_id, str(file)]) == 0
+    capsys.readouterr()
+    assert main(["send-back", my_run_id, "Bitte kürzer."]) == 1
+    _assert_one_error_line(capsys, "the letter holds your contact details (name)")
+    assert len(service.prompts) == 1  # only the first draft
+
+
+@pytest.mark.usefixtures("my_files", "service")
 def test_a_wrong_ref_gives_1_and_saves_no_run(capsys: Capsys) -> None:
     assert main(["draft", "10000-0"]) == 1
     _assert_one_error_line(capsys, "there is no job ad '10000-0'")
     assert not runs_db().exists()
 
 
-@pytest.mark.usefixtures("my_files")
+@pytest.mark.usefixtures("my_files", "service")
 @pytest.mark.parametrize(
     ("file", "problem"),
     [
@@ -389,6 +618,64 @@ def test_after_a_failed_send_back_the_last_letter_can_be_approved(
     assert main(["approve", run_id]) == 0
     exported = letters_folder() / f"{run_id}.txt"
     assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, letter)
+
+
+@pytest.mark.usefixtures("ctrl_c")
+def test_ctrl_c_gives_130_and_the_last_letter_can_be_approved(
+    run_id: str, letter: str, monkeypatch: pytest.MonkeyPatch, capsys: Capsys
+) -> None:
+    with monkeypatch.context() as patch:
+        _press_ctrl_c_while_the_writer_works(patch)
+        assert main(["send-back", run_id, "Bitte kürzer."]) == 130
+    line = "stopped, 'cover-letter list' shows what is saved\n"
+    assert capsys.readouterr() == ("", line)
+
+    assert main(["list"]) == 0
+    assert capsys.readouterr().out == (
+        f"{run_id}  unfinished  version 1  problems: 0  {JOB}\n"
+    )
+    assert main(["show", run_id]) == 0
+    assert capsys.readouterr() == (
+        f"{letter}\n",
+        f"\nrun {run_id}, version 1: unfinished, stopped or still running in another "
+        f"window\njob: {JOB}\nnext:\n  cover-letter retry {run_id}\n"
+        f"  cover-letter approve {run_id}\n  cover-letter edit {run_id} FILE\n"
+        f'  cover-letter send-back {run_id} "COMMENT"\n'
+        f"  cover-letter discard {run_id}\n",
+    )
+
+    assert main(["approve", run_id]) == 0
+    exported = letters_folder() / f"{run_id}.txt"
+    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, letter)
+
+
+@pytest.mark.usefixtures("ctrl_c")
+def test_approve_first_shows_a_letter_that_i_have_not_reviewed(
+    run_id: str, monkeypatch: pytest.MonkeyPatch, capsys: Capsys
+) -> None:
+    """I press Ctrl+C while the model corrects letter 2."""
+    text = "Seit 2018 baue ich Webanwendungen."
+    false = Draft(paragraphs=(Paragraph(facts=("F1",), text=text),), gaps=())
+    with monkeypatch.context() as patch:
+        _press_ctrl_c_while_the_writer_works(patch, false)
+        assert main(["send-back", run_id, "Bitte kürzer."]) == 130
+    capsys.readouterr()
+
+    assert main(["approve", run_id]) == 1
+    out, err = capsys.readouterr()
+    assert "seit 2018 baue ich Webanwendungen." in out
+    assert err.startswith(
+        "cover-letter: error: version 2 was not exported, because you haven't reviewed "
+        "it yet. Read it, then approve it again\n"
+        f"\nrun {run_id}, version 2: waiting for your decision\n"
+    )
+    assert "\nproblem: paragraph 1: the number 2018 is not in any fact" in err
+    assert not letters_folder().exists()
+
+    assert main(["approve", run_id]) == 0
+    exported = letters_folder() / f"{run_id}.txt"
+    shown = out.removesuffix("\n")
+    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, shown)
 
 
 def test_a_bug_in_the_writer_keeps_its_traceback(
