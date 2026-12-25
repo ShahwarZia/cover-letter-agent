@@ -33,6 +33,9 @@ type Capsys = pytest.CaptureFixture[str]
 
 SAMPLE = load_sample()
 JOB = f"{SAMPLE.job.title}, {SAMPLE.job.employer}"
+CHECK_ADDRESS = (
+    "address: the place of work from the ad, so check if the company is there\n"
+)
 SAMPLE_FACTS = (
     "facts: paragraph 1: F1 | paragraph 2: F1\nnot in your facts: Kubernetes\n"
 )
@@ -263,7 +266,8 @@ def test_draft_prints_the_letter_and_what_comes_next(capsys: Capsys) -> None:
     assert SAMPLE.job.title in drafted.out
     assert drafted.err == (
         f"\nrun {run_id}, version 1: waiting for your decision\n"
-        f"job: {JOB}\n{SAMPLE_FACTS}problems: none\n{_next_commands(run_id)}"
+        f"job: {JOB}\n{CHECK_ADDRESS}{SAMPLE_FACTS}problems: none\n"
+        f"{_next_commands(run_id)}"
     )
     assert main(["show", run_id]) == 0
     assert capsys.readouterr() == drafted
@@ -545,7 +549,8 @@ def test_edit_prints_the_problems_and_what_comes_next(
     assert main(["edit", run_id, str(file)]) == 0
     assert capsys.readouterr().err == (
         f"\nrun {run_id}, version 2: waiting for your decision\njob: {JOB}\n"
-        f"problem: 301 words, more than the limit of 300\n{_next_commands(run_id)}"
+        f"{CHECK_ADDRESS}problem: 301 words, more than the limit of 300\n"
+        f"{_next_commands(run_id)}"
     )
     assert main(["list"]) == 0
     assert capsys.readouterr().out == (

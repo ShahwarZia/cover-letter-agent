@@ -13,6 +13,7 @@ from langgraph.types import Command
 from langsmith import tracing_context
 
 from cover_letter_agent.export.pdf import ExportError
+from cover_letter_agent.heading import new_recipient
 from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.inputs.load import Inputs
 from cover_letter_agent.inputs.me import Contact
@@ -65,6 +66,16 @@ class Letter:
         for a review.
         """
         return self.status != "exported" and self.text != ""
+
+    @property
+    def has_address_from_ad(self) -> bool:
+        """You haven't changed the company or its address yet, so you should check it.
+
+        The BA sends only the place of work, and the company can be somewhere else.
+        """
+        if self.job is None or not (self.job.street or self.job.city):
+            return False
+        return list(self.recipient) == new_recipient(self.job)
 
 
 class UnknownRunError(Exception):

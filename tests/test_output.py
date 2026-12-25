@@ -1,5 +1,6 @@
 import pytest
 
+from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.output import format_letter, format_list, format_status
 from cover_letter_agent.workflow.runs import Letter
 from cover_letter_agent.writer.types import Paragraph
@@ -43,6 +44,37 @@ def test_a_review_shows_the_facts_and_the_gaps(
     assert status.startswith(
         f"run abc, version 1: waiting for your decision\n{lines}problems: none\nnext:"
     )
+
+
+@pytest.mark.parametrize(
+    ("street", "city", "recipient", "shown"),
+    [
+        ("Weg 1", "10117 Berlin", ("Muster AG", "Weg 1", "10117 Berlin"), True),
+        ("", "10117 Berlin", ("Muster AG", "10117 Berlin"), True),
+        ("", "10117 Berlin", ("Muster AG", "80331 München"), False),
+        ("", "10117 Berlin", (), False),
+        ("", "", ("Muster AG",), False),  # nothing to check
+    ],
+)
+def test_a_review_asks_me_to_check_an_address_from_the_ad(
+    street: str, city: str, recipient: tuple[str, ...], shown: bool
+) -> None:
+    job = Job(
+        ref="1", title="T", employer="Muster AG", street=street, city=city, text="Text"
+    )
+    waiting = Letter(
+        run_id="abc",
+        job=job,
+        status="waiting",
+        version=1,
+        text="Text",
+        problems=(),
+        path="",
+        recipient=recipient,
+    )
+    line = "address: the place of work from the ad, so check if the company is there\n"
+    status = format_status(waiting)
+    assert f"\njob: T, Muster AG\n{line if shown else ''}problems:" in status
 
 
 @pytest.mark.parametrize(
