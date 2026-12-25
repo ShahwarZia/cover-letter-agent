@@ -7,7 +7,7 @@ from pathlib import Path
 from langgraph.types import interrupt
 
 from cover_letter_agent.claims.compare import false_claims
-from cover_letter_agent.export import ExportError, with_contact
+from cover_letter_agent.export.pdf import ExportError, letter_pdf, pdf_name
 from cover_letter_agent.inputs.load import Inputs
 from cover_letter_agent.letter import letter_text, only_paragraphs
 from cover_letter_agent.workflow.checks import find_problems
@@ -113,14 +113,19 @@ class LetterSteps:
         return update
 
     async def export(self, state: LetterState) -> LetterState:
-        """Raises ``ExportError``."""
+        """Raises ``ExportError``. Only adds your contact details and the date."""
         contact = Inputs.model_validate(state["inputs"]).me.contact
-        path = self._letters / f"{state['run_id']}.txt"
+        pdf = letter_pdf(
+            contact, state["recipient"], state["subject"], state["text"], date.today()
+        )
+        folder = self._letters / state["run_id"]
+        path = folder / pdf_name(contact.name)
         try:
-            self._letters.mkdir(parents=True, exist_ok=True)
-            path.write_text(with_contact(contact, state["text"]), encoding="utf-8")
+            folder.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(pdf)
         except OSError as exc:
-            raise ExportError(str(exc)) from exc
+            # Not str(exc): it can hold the path of the PDF, and so your name.
+            raise ExportError(f"{folder}: {exc.strerror}") from None
         return {"path": str(path)}
 
     async def _write(

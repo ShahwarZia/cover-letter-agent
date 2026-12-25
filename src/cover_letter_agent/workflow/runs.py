@@ -12,7 +12,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import Command
 from langsmith import tracing_context
 
-from cover_letter_agent.export import ExportError
+from cover_letter_agent.export.pdf import ExportError
 from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.inputs.load import Inputs
 from cover_letter_agent.inputs.me import Contact

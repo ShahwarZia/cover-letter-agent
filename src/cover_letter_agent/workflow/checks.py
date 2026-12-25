@@ -1,6 +1,6 @@
 """Checks of the text. The review shows the problems; they don't block an approval."""
 
-MAX_WORDS = 400
+MAX_WORDS = 300  # a normal letter with more needs a second page
 
 
 def find_problems(text: str) -> list[str]:

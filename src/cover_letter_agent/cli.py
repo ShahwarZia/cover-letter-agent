@@ -7,19 +7,18 @@ one try to correct them.
 ``draft --sample`` uses a fictional person and ad instead, and no model. ``list``
 shows the letters that are not exported yet and ``show RUN`` prints a letter again.
 A review shows the whole letter: the company, the subject and the text. It ends in
-one of three ways: ``approve RUN`` exports the letter, ``edit RUN FILE`` changes any
-part of it, and ``send-back RUN COMMENT`` asks for a new text. After the last two you
-review the letter again.
+one of three ways: ``approve RUN`` exports the letter as a PDF, ``edit RUN FILE``
+changes any part of it, and ``send-back RUN COMMENT`` asks for a new text. After the
+last two you review the letter again.
 All three use your profile and your ``me.toml`` as they are now.
 If a step fails or you press Ctrl+C, ``retry RUN`` goes on at that step, or you
 decide on the last letter instead. If you haven't reviewed all of that letter yet,
 ``approve`` shows it to you and exports nothing. The next ``approve`` exports it.
 ``discard RUN`` deletes a run for good.
 
-The result goes to stdout: the letter, the list, or the path of the exported
-file. Everything else goes to stderr, so ``cover-letter show RUN > letter.txt``
-gives a clean file to edit. ``arguments.py`` reads the command line, and
-``output.py`` writes the texts.
+The result goes to stdout: the letter, the list, or the path of the PDF. Everything
+else goes to stderr, so ``cover-letter show RUN > letter.txt`` gives a clean file to
+edit. ``arguments.py`` reads the command line, and ``output.py`` writes the texts.
 
 Exit codes: 0 success, 1 the job ad, your profile, your ``me.toml`` or the settings
 for the model can't be used, a step failed, the run can't take the command, the

@@ -54,8 +54,8 @@ def parse_args(argv: Sequence[str] | None) -> Args:
     parser = argparse.ArgumentParser(
         prog="cover-letter",
         description=(
-            "Draft a cover letter, review it and export it. Nothing is exported "
-            "before you approve it."
+            "Draft a cover letter, review it and export it as a PDF. Nothing is "
+            "exported before you approve it."
         ),
     )
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
@@ -80,7 +80,14 @@ def parse_args(argv: Sequence[str] | None) -> Args:
     )
     commands.add_parser("list", help="list the letters that are not exported yet")
     show = commands.add_parser("show", help="print a letter")
-    approve = commands.add_parser("approve", help="export the letter")
+    approve = commands.add_parser(
+        "approve",
+        help="export the letter as a PDF",
+        description=(
+            "Export the letter as a PDF, as the review shows it. Only your contact "
+            "details from me.toml and today's date are added."
+        ),
+    )
     edit = commands.add_parser(
         "edit",
         help="change the company, the subject or the text",
@@ -117,7 +124,7 @@ def parse_args(argv: Sequence[str] | None) -> Args:
         help="delete a run for good",
         description=(
             "Delete a run for good, with its letter and its copy of your data. An "
-            "exported file stays. If another window is still working on the run, "
+            "exported PDF stays. If another window is still working on the run, "
             "the run comes back: discard it again."
         ),
     )

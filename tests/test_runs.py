@@ -18,13 +18,14 @@ from langgraph.checkpoint.base import (
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langsmith import tracing_context
 from langsmith.utils import tracing_is_enabled
+from pdfs import pdf_text, squeezed
 from pydantic import ValidationError
 
-from cover_letter_agent.export import ExportError, with_contact
+from cover_letter_agent.export.pdf import ExportError
 from cover_letter_agent.heading import new_subject
 from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.inputs.load import Inputs, load_sample
-from cover_letter_agent.inputs.me import Me, MeError, Place
+from cover_letter_agent.inputs.me import Contact, Me, MeError, Place
 from cover_letter_agent.letter import letter_text, only_paragraphs
 from cover_letter_agent.workflow.graph import build_graph
 from cover_letter_agent.workflow.runs import (
@@ -175,6 +176,15 @@ def _open_runs(
     return open_runs(db, letters, lambda job: writer, refresh, report)
 
 
+def _assert_exported(
+    exported: Letter, reviewed: Letter, contact: Contact = SAMPLE.me.contact
+) -> None:
+    """The PDF holds what the review showed, and these contact details."""
+    pdf = pdf_text(Path(exported.path))
+    for part in (contact.phone, *reviewed.recipient, *reviewed.subject, reviewed.text):
+        assert squeezed(part) in pdf
+
+
 async def test_a_run_waits_in_its_file_until_it_is_approved(
     db: Path, letters: Path
 ) -> None:
@@ -189,10 +199,9 @@ async def test_a_run_waits_in_its_file_until_it_is_approved(
         assert await runs.get(waiting.run_id) == waiting
         exported = await runs.decide(waiting.run_id, APPROVE)
     assert exported.status == "exported"
-    assert Path(exported.path).parent == letters
-    assert Path(exported.path).read_text(encoding="utf-8") == with_contact(
-        SAMPLE.me.contact, waiting.text
-    )
+    pdf = letters / waiting.run_id / "Anschreiben_Mara_Beispiel.pdf"
+    assert exported.path == str(pdf)
+    _assert_exported(exported, waiting)
 
     # Plain values only: an object would be saved with the name of its module.
     # The Profile comes from job-match-agent.
@@ -323,9 +332,7 @@ async def test_an_approval_after_a_bug_in_the_correction_first_shows_the_letter(
         assert shown == replace(not_corrected, status="waiting", failed_step="")
         exported = await runs.decide(not_corrected.run_id, APPROVE)
     assert writer.requests == []
-    assert Path(exported.path).read_text(encoding="utf-8") == with_contact(
-        SAMPLE.me.contact, not_corrected.text
-    )
+    _assert_exported(exported, not_corrected)
 
 
 async def test_an_approval_never_exports_a_letter_that_i_have_not_reviewed(
@@ -350,9 +357,7 @@ async def test_an_approval_never_exports_a_letter_that_i_have_not_reviewed(
         assert shown.problems == (PROBLEM,)
 
         exported = await runs.decide(first.run_id, APPROVE)
-    assert Path(exported.path).read_text(encoding="utf-8") == with_contact(
-        SAMPLE.me.contact, shown.text
-    )
+    _assert_exported(exported, shown)
 
 
 async def test_a_run_stopped_right_after_a_step_goes_on_with_what_show_prints(
@@ -626,7 +631,7 @@ async def test_a_retry_uses_the_files_that_the_failed_decision_loaded(
     assert request.facts == {"F1": "Ich lerne Rust."}
     assert request.places == {"F1": Place(kind="own_project")}
     assert exported.changed == ()
-    assert "030 23125999" in Path(exported.path).read_text(encoding="utf-8")
+    assert squeezed("030 23125999") in pdf_text(Path(exported.path))
 
 
 @pytest.mark.parametrize("edit_first", [False, True])
@@ -641,9 +646,7 @@ async def test_an_export_uses_my_new_contact_details(
             letter = await runs.decide(letter.run_id, edit)
             assert letter.changed == ("profile", "me")
         exported = await runs.decide(letter.run_id, APPROVE)
-    assert Path(exported.path).read_text(encoding="utf-8") == with_contact(
-        _my_new_files(SAMPLE).me.contact, letter.text
-    )
+    _assert_exported(exported, letter, _my_new_files(SAMPLE).me.contact)
 
 
 async def test_if_a_file_cannot_be_used_the_run_still_waits(
@@ -665,7 +668,7 @@ async def test_an_edited_letter_waits_again_with_its_problems(
     db: Path, letters: Path
 ) -> None:
     """It has no facts and no gaps any more, because the text is mine now."""
-    my_text = "Wort " * 401
+    my_text = "Wort " * 301
     async with _open_runs(db, letters, FakeWriter()) as runs:
         letter = await runs.start(SAMPLE)
         edited = await runs.decide(letter.run_id, Decision(action="edit", text=my_text))
@@ -675,7 +678,7 @@ async def test_an_edited_letter_waits_again_with_its_problems(
         status="waiting",
         version=2,
         text=my_text,
-        problems=("401 words, more than the limit of 400",),
+        problems=("301 words, more than the limit of 300",),
         path="",
         recipient=letter.recipient,
         subject=letter.subject,
@@ -837,7 +840,7 @@ async def test_a_failed_export_needs_no_new_draft_and_no_new_approval(
     async with _open_runs(db, letters, FakeWriter()) as runs:
         letter = await runs.start(SAMPLE)
         letters.write_text("a file where the folder should be")
-        with pytest.raises(StepError, match="File exists") as caught:
+        with pytest.raises(StepError, match="Not a directory") as caught:
             await runs.decide(letter.run_id, APPROVE)
         failed = replace(letter, status="failed", decided=1, failed_step="export")
         assert caught.value.letter == failed
@@ -847,9 +850,20 @@ async def test_a_failed_export_needs_no_new_draft_and_no_new_approval(
     async with _open_runs(db, letters, BrokenWriter()) as runs:
         exported = await runs.retry(letter.run_id)
     assert exported.status == "exported"
-    assert Path(exported.path).read_text(encoding="utf-8") == with_contact(
-        SAMPLE.me.contact, letter.text
-    )
+    _assert_exported(exported, letter)
+
+
+async def test_an_error_of_the_export_does_not_hold_my_name(
+    db: Path, letters: Path
+) -> None:
+    """The path of the PDF does, and so does the text of an OSError."""
+    async with _open_runs(db, letters, FakeWriter()) as runs:
+        letter = await runs.start(SAMPLE)
+        folder = letters / letter.run_id
+        (folder / "Anschreiben_Mara_Beispiel.pdf").mkdir(parents=True)
+        with pytest.raises(StepError) as caught:
+            await runs.decide(letter.run_id, APPROVE)
+    assert str(caught.value) == f"{folder}: Is a directory"
 
 
 @pytest.fixture(params=["failed", "unfinished"])
@@ -878,9 +892,7 @@ async def test_after_a_failed_or_stopped_send_back_the_last_letter_can_be_approv
     async with _open_runs(db, letters, BrokenWriter(), _my_new_files) as runs:
         exported = await runs.decide(sent_back.run_id, APPROVE)
     assert (exported.status, exported.version) == ("exported", 1)
-    assert Path(exported.path).read_text(encoding="utf-8") == with_contact(
-        _my_new_files(SAMPLE).me.contact, sent_back.text
-    )
+    _assert_exported(exported, sent_back, _my_new_files(SAMPLE).me.contact)
 
 
 async def test_an_approval_after_a_failed_send_back_never_corrects_the_letter(
@@ -903,9 +915,7 @@ async def test_an_approval_after_a_failed_send_back_never_corrects_the_letter(
         exported = await runs.decide(letter.run_id, APPROVE)
     assert exported.problems != ()  # or this test would prove nothing
     assert writer.requests == []
-    assert Path(exported.path).read_text(encoding="utf-8") == with_contact(
-        _my_new_files(SAMPLE).me.contact, letter.text
-    )
+    _assert_exported(exported, letter, _my_new_files(SAMPLE).me.contact)
 
 
 async def test_after_a_failed_or_stopped_send_back_the_last_letter_can_be_edited(
@@ -954,7 +964,7 @@ async def test_a_letter_whose_check_failed_is_checked_before_a_decision(
     def broken(text: str) -> list[str]:
         raise RuntimeError("the check broke")
 
-    long_text = Decision(action="edit", text="Wort " * 401)
+    long_text = Decision(action="edit", text="Wort " * 301)
     async with _open_runs(db, letters, FakeWriter()) as runs:
         letter = await runs.start(SAMPLE)
         with monkeypatch.context() as patch:
@@ -969,7 +979,7 @@ async def test_a_letter_whose_check_failed_is_checked_before_a_decision(
             assert await runs.get(letter.run_id) == failed
         exported = await runs.decide(letter.run_id, APPROVE)
     assert exported.status == "exported"
-    assert exported.problems == ("401 words, more than the limit of 400",)
+    assert exported.problems == ("301 words, more than the limit of 300",)
 
 
 @pytest.mark.parametrize("bug", [RuntimeError("the writer broke"), TimeoutError()])
