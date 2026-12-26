@@ -14,7 +14,8 @@ class FakeBA:
     """Every search finds the same two ads.
 
     The real ``JobsucheClient`` asks it, so the errors are the real ones too. Change
-    ``status``, ``found`` or ``ads`` to get another answer.
+    ``status``, ``found`` or ``ads`` to get another answer. An ad that isn't in ``ads``
+    is gone.
     """
 
     def __init__(self) -> None:
@@ -39,6 +40,8 @@ class FakeBA:
             self.searches.append((asked["was"], asked["wo"], int(asked["umkreis"])))
             return httpx.Response(self.status, content=self.found)
         ref = base64.b64decode(request.url.path.rpartition("/")[2]).decode()
+        if ref not in self.ads:
+            return httpx.Response(404)
         return httpx.Response(self.status, content=self.ads[ref])
 
 

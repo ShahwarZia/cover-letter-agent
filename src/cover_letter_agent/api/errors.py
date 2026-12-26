@@ -10,7 +10,10 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from job_match_agent.profile import ProfileError
 from job_match_mcp.find import JobBoardDownError, NoPlaceError
+from jobsuche_client import JobsucheError
 from pydantic import BaseModel
+
+BOARD_DOWN = "the job board gave no usable answer"
 
 logger = logging.getLogger(__name__)
 
@@ -38,8 +41,15 @@ def add_error_handlers(app: FastAPI) -> None:
         return _answer(409, "your profile has no city, so say where to search")
 
     @app.exception_handler(JobBoardDownError)
-    async def board_down(_: Request, exc: JobBoardDownError) -> JSONResponse:
-        return _answer(502, "the job board gave no usable answer")
+    async def no_jobs(_: Request, exc: JobBoardDownError) -> JSONResponse:
+        return _answer(502, BOARD_DOWN)
+
+    # Only for a single ad. In a search, find_jobs counts this error and goes on.
+    @app.exception_handler(JobsucheError)
+    async def no_ad(_: Request, exc: JobsucheError) -> JSONResponse:
+        if exc.status_code == 404:
+            return _answer(404, "there is no such job ad, or it is gone")
+        return _answer(502, BOARD_DOWN)
 
 
 def _answer(status: int, detail: str) -> JSONResponse:

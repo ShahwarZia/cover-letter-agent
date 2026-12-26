@@ -1,4 +1,4 @@
-"""``GET /jobs``, asked over HTTP as the web app does it."""
+"""The job list and one job ad, asked over HTTP as the web app does it."""
 
 from collections.abc import Iterator
 
@@ -157,11 +157,77 @@ def test_no_usable_answer_is_an_error_and_not_an_empty_list(
         assert answer.json() == {"detail": "the job board gave no usable answer"}
 
 
-def test_the_schema_names_each_error(api: TestClient) -> None:
-    """The web app makes its types from it."""
+def test_one_ad_has_its_text_and_what_it_asks_for(ba: FakeBA, api: TestClient) -> None:
+    answer = api.get(f"/jobs/{REF}")
+    assert answer.status_code == 200
+    assert answer.json() == {
+        "ref": REF,
+        "title": "Softwareentwickler (m/w/d)",
+        "employer": "Beispiel GmbH",
+        "city": "Berlin",
+        "link": f"https://www.arbeitsagentur.de/jobsuche/jobdetail/{REF}",
+        "external_url": None,
+        "skill_hits": ["Vue 3", "TypeScript"],
+        "languages": [
+            {
+                "language": "English",
+                "required_level": "C2",
+                "optional": False,
+                "verdict": "gap",
+                "sentence": "Sehr gutes Englisch (C2).",
+            }
+        ],
+        "ad_text": "Softwareentwickler (m/w/d)\n"
+        "Vue 3 und TypeScript. Sehr gutes Englisch (C2).",
+        "truncated": False,
+    }
+    assert ba.searches == []
+
+
+@pytest.mark.parametrize("slash", ["/", "%2F"])
+def test_a_reference_number_can_have_a_slash(
+    ba: FakeBA, api: TestClient, slash: str
+) -> None:
+    """Some real ones do. Browsers send it as %2F."""
+    ba.ads["10000-123456/7_89AB-S"] = ba.ads[REF]
+    answer = api.get(f"/jobs/10000-123456{slash}7_89AB-S")
+    assert answer.status_code == 200
+    assert answer.json()["ref"] == "10000-123456/7_89AB-S"
+
+
+def test_an_ad_that_is_gone(ba: FakeBA, api: TestClient) -> None:
+    del ba.ads[REF]
+    answer = api.get(f"/jobs/{REF}")
+    assert answer.status_code == 404
+    assert answer.json() == {"detail": "there is no such job ad, or it is gone"}
+
+
+def test_an_ad_that_the_job_board_cant_give(ba: FakeBA, api: TestClient) -> None:
+    ba.ads[REF] = b"{}"
+    odd = api.get(f"/jobs/{REF}")
+    ba.status = 503
+    down = api.get(f"/jobs/{REF}")
+    for answer in (odd, down):
+        assert answer.status_code == 502
+        assert answer.json() == {"detail": "the job board gave no usable answer"}
+
+
+@pytest.mark.parametrize(
+    ("path", "errors"),
+    [
+        pytest.param("/jobs", ["409", "502"], id="list"),
+        pytest.param("/jobs/{ref}", ["404", "409", "502"], id="one-ad"),
+    ],
+)
+def test_the_schema_names_each_error(
+    api: TestClient, path: str, errors: list[str]
+) -> None:
+    """The web app makes its types from it. FastAPI adds the 422 itself."""
     schema = api.get("/openapi.json").json()
-    responses = schema["paths"]["/jobs"]["get"]["responses"]
-    assert sorted(responses) == ["200", "409", "422", "502"]
-    for status in ("409", "502"):
-        content = responses[status]["content"]["application/json"]
-        assert content["schema"] == {"$ref": "#/components/schemas/Problem"}
+    problem = {"$ref": "#/components/schemas/Problem"}
+    named = [
+        status
+        for status, answer in schema["paths"][path]["get"]["responses"].items()
+        if answer["content"]["application/json"]["schema"] == problem
+    ]
+    assert sorted(named) == errors
