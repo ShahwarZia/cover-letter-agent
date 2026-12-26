@@ -41,7 +41,7 @@ class LetterState(TypedDict, total=False):
 def new_state(run_id: str, inputs: Inputs | None = None) -> LetterState:
     """Sets every field, so that a step can read each one without checking.
 
-    Only a run that was killed before its first step has no ``inputs``.
+    A run lacks its ``inputs`` only if older code was killed before the first step.
     """
     state: LetterState = {
         "run_id": run_id,
