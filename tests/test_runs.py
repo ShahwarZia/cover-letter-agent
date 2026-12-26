@@ -1235,11 +1235,12 @@ async def test_a_discarded_run_leaves_nothing_in_the_database(
 
     async with _open_runs(db, letters, FakeWriter()) as runs:
         await runs.discard(letter.run_id)
+        # At once, and not only when the file is closed: the server keeps it open.
+        assert b"030 23125999" not in _saved_bytes(db)
+        assert letter.run_id.encode() not in _saved_bytes(db)
         with pytest.raises(UnknownRunError):
             await runs.get(letter.run_id)
         assert await runs.pending() == [kept]
-    assert b"030 23125999" not in _saved_bytes(db)
-    assert letter.run_id.encode() not in _saved_bytes(db)
     assert Path(exported.path).exists()
 
 

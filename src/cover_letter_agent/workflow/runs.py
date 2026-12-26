@@ -367,8 +367,15 @@ class LetterRuns:
         # A delete alone leaves the letter and the contact details readable in
         # the file. VACUUM writes the file anew, without them. PRAGMA
         # secure_delete is not enough: SQLite leaves old copies of rows that it
-        # moved. The lock, because VACUUM fails while another query runs.
-        async with self._saver.lock, self._saver.conn.execute("VACUUM"):
+        # moved.
+        # At first the new file is only in runs.db-wal, next to the old one. SQLite
+        # puts it into runs.db when the last program closes the file, and the server
+        # keeps it open for hours. The checkpoint does it at once.
+        # The lock, because both fail while another query runs.
+        async with (
+            self._saver.lock,
+            self._saver.conn.executescript("VACUUM; PRAGMA wal_checkpoint(TRUNCATE)"),
+        ):
             pass
 
     async def all(self) -> list[Letter]:
