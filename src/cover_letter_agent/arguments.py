@@ -8,6 +8,9 @@ from pathlib import Path
 from cover_letter_agent.heading import RECIPIENT, SUBJECT, split_heading
 from cover_letter_agent.workflow.state import Decision
 
+DEFAULT_PORT = 8000
+MAX_PORT = 65_535
+
 
 @dataclass(frozen=True)
 class DraftArgs:
@@ -42,7 +45,13 @@ class DiscardArgs:
     run_id: str
 
 
-type Args = DraftArgs | ListArgs | ShowArgs | DecideArgs | RetryArgs | DiscardArgs
+@dataclass(frozen=True)
+class ServeArgs:
+    port: int
+
+
+type LetterArgs = DraftArgs | ListArgs | ShowArgs | DecideArgs | RetryArgs | DiscardArgs
+type Args = LetterArgs | ServeArgs
 
 
 class LetterFileError(Exception):
@@ -130,6 +139,22 @@ def parse_args(argv: Sequence[str] | None) -> Args:
             "the run comes back: discard it again."
         ),
     )
+    serve = commands.add_parser(
+        "serve",
+        help="start the API for the web app",
+        description=(
+            "Start the API for the web app. It runs until you press Ctrl+C, and only "
+            "this PC can reach it. You can try it in the browser: open /docs on the "
+            "address that it prints."
+        ),
+    )
+    serve.add_argument(
+        "--port",
+        type=int,
+        default=DEFAULT_PORT,
+        metavar="PORT",
+        help=f"{DEFAULT_PORT} if you don't say otherwise",
+    )
     for command in (show, approve, edit, send_back, retry, discard):
         command.add_argument(
             "run_id", metavar="RUN", help="ID of the run, see 'cover-letter list'"
@@ -147,6 +172,10 @@ def parse_args(argv: Sequence[str] | None) -> Args:
         if not ref:
             draft.error("REF must not be empty")
         return DraftArgs(ref)
+    if namespace.command == "serve":
+        if not 1 <= namespace.port <= MAX_PORT:
+            serve.error(f"PORT must be from 1 to {MAX_PORT}")
+        return ServeArgs(namespace.port)
     if namespace.command == "list":
         return ListArgs()
     if namespace.command == "show":

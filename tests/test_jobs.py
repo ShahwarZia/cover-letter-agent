@@ -3,7 +3,7 @@
 from collections.abc import Iterator
 
 import pytest
-from ba import OTHER_REF, REF, FakeBA
+from ba import OTHER_REF, REF, FakeBA, local_client
 from fastapi.testclient import TestClient
 
 from cover_letter_agent.api.app import create_app
@@ -19,7 +19,7 @@ def ba() -> FakeBA:
 
 @pytest.fixture
 def api(ba: FakeBA) -> Iterator[TestClient]:
-    with TestClient(create_app(ba.open, lambda: PROFILE)) as client:
+    with local_client(create_app(ba.open, lambda: PROFILE)) as client:
         yield client
 
 
@@ -98,7 +98,7 @@ def test_a_value_counts_only_for_its_request(ba: FakeBA, api: TestClient) -> Non
 def test_the_answer_names_only_the_search_terms_that_were_used(ba: FakeBA) -> None:
     terms = ("Vue", "Nuxt", "Node.js", "Python", "Java")
     profile = PROFILE.model_copy(update={"search_terms": terms})
-    with TestClient(create_app(ba.open, lambda: profile)) as api:
+    with local_client(create_app(ba.open, lambda: profile)) as api:
         used = api.get("/jobs").json()["search"]
     assert used["search_terms"] == ["Vue", "Nuxt", "Node.js", "Python"]
     assert [term for term, _, _ in ba.searches] == used["search_terms"]
@@ -120,7 +120,7 @@ def test_a_wrong_value_costs_no_search(ba: FakeBA, api: TestClient, query: str) 
 
 def test_without_a_city_the_request_has_to_name_a_place(ba: FakeBA) -> None:
     profile = PROFILE.model_copy(update={"city": None})
-    with TestClient(create_app(ba.open, lambda: profile)) as api:
+    with local_client(create_app(ba.open, lambda: profile)) as api:
         answer = api.get("/jobs")
         assert ba.searches == []
         assert api.get("/jobs?where=Ulm").status_code == 200

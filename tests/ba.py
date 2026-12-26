@@ -1,13 +1,23 @@
-"""A fake BA for the tests of the API, so that none of them needs the network."""
+"""For the tests of the API: a client that asks it, and a fake BA behind it.
+
+So no test needs the network.
+"""
 
 import base64
 import json
 
 import httpx
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from jobsuche_client import JobsucheClient
 
 REF = "10000-1234567890-S"
 OTHER_REF = "10000-9876543210-S"
+
+
+def local_client(app: FastAPI) -> TestClient:
+    """Asks ``localhost``. The API refuses ``TestClient``'s own choice, "testserver"."""
+    return TestClient(app, base_url="http://localhost")
 
 
 class FakeBA:

@@ -2,7 +2,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import pytest
-from ba import FakeBA
+from ba import FakeBA, local_client
 from fastapi.testclient import TestClient
 from job_match_agent.board import JobBoard
 from jobsuche_client import JobsucheClient
@@ -22,7 +22,7 @@ def test_one_job_board_is_open_as_long_as_the_server_runs() -> None:
             yield client
         log.append("closed")
 
-    with TestClient(create_app(open_board, lambda: load_sample().profile)) as api:
+    with local_client(create_app(open_board, lambda: load_sample().profile)) as api:
         for _ in range(2):
             assert api.get("/jobs").status_code == 200
         assert log == ["opened"]
@@ -40,7 +40,7 @@ def test_by_default_it_asks_the_ba_with_my_saved_profile(
 
     monkeypatch.setattr("cover_letter_agent.api.board.JobsucheClient", client)
     file = profile_file()
-    with TestClient(create_app()) as api:
+    with local_client(create_app()) as api:
         missing = api.get("/jobs")
 
         file.parent.mkdir()
@@ -64,3 +64,26 @@ def test_by_default_it_asks_the_ba_with_my_saved_profile(
         f"{file}: no profile yet, save one with job-match-mcp first",
         f"{file}: radius_km: Input should be less than or equal to 100",
     ]
+
+
+@pytest.mark.parametrize(
+    ("address", "status"),
+    [
+        ("http://127.0.0.1:8000", 200),
+        ("http://localhost:8000", 200),
+        ("http://website.example:8000", 400),
+    ],
+)
+def test_a_website_cant_point_its_name_to_this_pc(address: str, status: int) -> None:
+    """Otherwise it could read my data in my browser (DNS rebinding)."""
+    app = create_app(FakeBA().open, lambda: load_sample().profile)
+    with TestClient(app, base_url=address) as browser:
+        assert browser.get("/jobs").status_code == status
+
+
+def test_no_website_may_read_an_answer() -> None:
+    """Without this header, the browser doesn't give the answer to it (CORS)."""
+    app = create_app(FakeBA().open, lambda: load_sample().profile)
+    with local_client(app) as browser:
+        answer = browser.get("/jobs", headers={"Origin": "http://website.example"})
+    assert "access-control-allow-origin" not in answer.headers

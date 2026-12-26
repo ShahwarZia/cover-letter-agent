@@ -1,10 +1,16 @@
 import asyncio
 import json
+import logging
 import signal
+import socket
+import sys
+import time
 from collections.abc import Callable, Iterator
+from contextlib import suppress
 from functools import partial
 from importlib.metadata import entry_points
 from pathlib import Path
+from subprocess import PIPE, Popen
 from typing import Self
 
 import httpx
@@ -754,6 +760,75 @@ def test_discard_deletes_the_run(run_id: str, capsys: Capsys) -> None:
     assert capsys.readouterr() == ("", "no letter is left to export\n")
 
 
+def test_serve_listens_only_on_this_pc(monkeypatch: pytest.MonkeyPatch) -> None:
+    started: list[tuple[str, int, int]] = []
+
+    def run(
+        app: object,
+        *,
+        host: str,
+        port: int,
+        timeout_graceful_shutdown: int,
+        **_: object,
+    ) -> None:
+        started.append((host, port, timeout_graceful_shutdown))
+
+    monkeypatch.setattr("uvicorn.run", run)
+    assert main(["serve"]) == 0
+    assert started == [("127.0.0.1", 8000, 5)]
+
+
+def test_serve_runs_until_ctrl_c() -> None:
+    """The real command, because Ctrl+C and the logs belong to the whole program."""
+    with socket.create_server(("127.0.0.1", 0)) as free:
+        port = free.getsockname()[1]
+    command = Path(sys.executable).with_name("cover-letter")
+    with Popen(
+        [command, "serve", "--port", str(port)], stdout=PIPE, stderr=PIPE, text=True
+    ) as server:
+        try:
+            answer = _first_answer(f"http://127.0.0.1:{port}/jobs")
+            server.send_signal(signal.SIGINT)
+            out, err = server.communicate(timeout=10)
+        finally:
+            server.kill()  # does nothing if it has ended
+
+    assert server.returncode == 0
+    assert answer.status_code == 409  # there is no profile, so nothing asks the BA
+    assert out == ""
+    assert '"GET /jobs HTTP/1.1" 409' in err
+    assert f"WARNING:  {profile_file()}: no profile yet" in err
+    assert "cover-letter list" not in err
+
+
+def _first_answer(url: str) -> httpx.Response:
+    """Waits until the server has started."""
+    for _ in range(100):
+        with suppress(httpx.ConnectError):
+            return httpx.get(url, timeout=5.0)
+        time.sleep(0.1)
+    raise AssertionError("the server hasn't started")
+
+
+@pytest.fixture
+def logging_as_before() -> Iterator[None]:
+    """uvicorn sets up the logging of the whole program. This takes it back."""
+    yield
+    for name in ("uvicorn", "uvicorn.access", "cover_letter_agent"):
+        logging.getLogger(name).handlers.clear()
+
+
+@pytest.mark.usefixtures("logging_as_before")
+def test_serve_on_a_used_port_gives_1(capsys: Capsys) -> None:
+    with socket.create_server(("127.0.0.1", 0)) as other_program:
+        port = other_program.getsockname()[1]
+        assert main(["serve", "--port", str(port)]) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert f"('127.0.0.1', {port})" in err
+    assert "already in use" in err
+
+
 def test_an_unusable_data_folder_gives_1(capsys: Capsys) -> None:
     data_folder().write_text("a file where the folder should be")
     assert main(["list"]) == 1
@@ -799,6 +874,9 @@ def test_an_unusable_file_gives_2_before_the_database_is_opened(
         (["draft", " "], "REF must not be empty"),
         (["approve"], "RUN"),
         (["send-back", "nope", " "], "COMMENT must not be empty"),
+        (["serve", "--port", "abc"], "invalid int value: 'abc'"),
+        (["serve", "--port", "0"], "PORT must be from 1 to 65535"),
+        (["serve", "--port", "65536"], "PORT must be from 1 to 65535"),
     ],
 )
 def test_wrong_arguments_give_2(
