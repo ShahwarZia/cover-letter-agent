@@ -49,11 +49,11 @@ def pdf_name(name: str) -> str:
     return f"Anschreiben_{re.sub(r'[^\w-]+', '_', name).strip('_')}.pdf"
 
 
-def letter_pdf(letter: WholeLetter) -> bytes:
+def letter_pdf(letter: WholeLetter, signature: Path | None) -> bytes:
     """Raises ``ExportError``."""
     # A list comes only from pictures of several pages, and None only if Typst writes
     # the file itself.
-    return cast(bytes, _compile(letter, "pdf", signature=None))
+    return cast(bytes, _compile(letter, "pdf", signature))
 
 
 def count_pages(letter: WholeLetter) -> int:
@@ -99,4 +99,7 @@ def _compile(
     try:
         return compiler.compile(LAYOUT.read_bytes(), format=format)
     except typst.TypstError as exc:
-        raise ExportError(f"Typst can't make the PDF: {exc}") from exc
+        if signature is None:
+            raise ExportError(f"Typst can't make the PDF: {exc}") from exc
+        # The same layout works without a picture, so the picture is the reason.
+        raise ExportError(f"{signature}: can't be read as a PNG: {exc}") from exc

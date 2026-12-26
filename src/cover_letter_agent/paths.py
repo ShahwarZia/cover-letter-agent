@@ -22,6 +22,11 @@ def me_file() -> Path:
     return data_folder() / "me.toml"
 
 
+def signature_file() -> Path:
+    """The picture of your signature. You don't need one."""
+    return data_folder() / "signature.png"
+
+
 def profile_file() -> Path:
     """Your profile, saved by job-match-mcp in its own data folder."""
     return _data_home() / "job-match-mcp" / "profile.json"

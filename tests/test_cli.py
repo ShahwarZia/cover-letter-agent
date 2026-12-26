@@ -10,7 +10,7 @@ from typing import Self
 import httpx
 import pytest
 from jobsuche_client import JobDetails, JobsucheError
-from pdfs import pdf_text, squeezed
+from pdfs import JPG, PNG, count_pictures, pdf_text, squeezed
 
 from cover_letter_agent.cli import main
 from cover_letter_agent.inputs.load import SAMPLES, load_sample
@@ -21,6 +21,7 @@ from cover_letter_agent.paths import (
     me_file,
     profile_file,
     runs_db,
+    signature_file,
 )
 from cover_letter_agent.writer.types import (
     Draft,
@@ -378,8 +379,26 @@ def test_a_sample_never_gets_my_files_or_a_model(
     assert main(["retry", run_id]) == 0
     assert service.prompts == []
 
+    signature_file().write_bytes(PNG)
     assert main(["approve", run_id]) == 0
     assert pdf_text(_pdf(run_id)).startswith("MaraBeispiel")
+    assert count_pictures(_pdf(run_id)) == 0
+
+
+def test_a_jpg_of_my_signature_gives_1_and_retry_takes_the_png(
+    my_run_id: str, capsys: Capsys
+) -> None:
+    jpg = signature_file().with_suffix(".jpg")
+    jpg.write_bytes(JPG)
+    assert main(["approve", my_run_id]) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.startswith(f"cover-letter: error: {jpg}: convert this picture to signa")
+    assert not letters_folder().exists()
+
+    signature_file().write_bytes(PNG)
+    assert main(["retry", my_run_id]) == 0
+    assert count_pictures(_pdf(my_run_id, "Kim_Beispiel")) == 1
 
 
 def test_without_settings_draft_gives_1_before_it_loads_anything(

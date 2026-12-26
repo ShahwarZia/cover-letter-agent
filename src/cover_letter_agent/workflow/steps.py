@@ -13,6 +13,7 @@ from cover_letter_agent.export.pdf import (
     letter_pdf,
     pdf_name,
 )
+from cover_letter_agent.export.signature import PickSignature
 from cover_letter_agent.inputs.load import Inputs
 from cover_letter_agent.inputs.me import Contact
 from cover_letter_agent.letter import letter_text, only_paragraphs
@@ -35,8 +36,15 @@ type Report = Callable[[str], None]
 class LetterSteps:
     """Each step returns only the fields it changes."""
 
-    def __init__(self, pick_writer: PickWriter, letters: Path, report: Report) -> None:
+    def __init__(
+        self,
+        pick_writer: PickWriter,
+        pick_signature: PickSignature,
+        letters: Path,
+        report: Report,
+    ) -> None:
         self._pick_writer = pick_writer
+        self._pick_signature = pick_signature
         self._letters = letters
         self._report = report
 
@@ -123,9 +131,15 @@ class LetterSteps:
         return update
 
     async def export(self, state: LetterState) -> LetterState:
-        """Raises ``ExportError``. Only adds your contact details and the date."""
-        contact = Inputs.model_validate(state["inputs"]).me.contact
-        pdf = letter_pdf(_whole_letter(state, contact))
+        """Only adds your contact details, the date and your signature.
+
+        Raises ``ExportError``.
+        """
+        inputs = Inputs.model_validate(state["inputs"])
+        contact = inputs.me.contact
+        # Not from the state: a run never saves the picture.
+        signature = self._pick_signature(inputs.job)
+        pdf = letter_pdf(_whole_letter(state, contact), signature)
         folder = self._letters / state["run_id"]
         path = folder / pdf_name(contact.name)
         try:

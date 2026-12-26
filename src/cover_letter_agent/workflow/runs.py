@@ -13,6 +13,7 @@ from langgraph.types import Command
 from langsmith import tracing_context
 
 from cover_letter_agent.export.pdf import ExportError
+from cover_letter_agent.export.signature import PickSignature
 from cover_letter_agent.heading import new_recipient
 from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.inputs.load import Inputs
@@ -371,7 +372,12 @@ def _refuse_contact_details(where: str, text: str, contacts: Sequence[Contact]) 
 
 @asynccontextmanager
 async def open_runs(
-    db: Path, letters: Path, pick_writer: PickWriter, refresh: Refresh, report: Report
+    db: Path,
+    letters: Path,
+    pick_writer: PickWriter,
+    pick_signature: PickSignature,
+    refresh: Refresh,
+    report: Report,
 ) -> AsyncGenerator[LetterRuns]:
     """Opens the file with the saved runs. A missing file is created.
 
@@ -383,8 +389,8 @@ async def open_runs(
     except OSError as exc:
         raise DataFolderError(str(exc)) from exc
     async with AsyncSqliteSaver.from_conn_string(str(db)) as saver:
-        graph = build_graph(LetterSteps(pick_writer, letters, report), saver)
-        yield LetterRuns(graph, saver, pick_writer, refresh)
+        steps = LetterSteps(pick_writer, pick_signature, letters, report)
+        yield LetterRuns(build_graph(steps, saver), saver, pick_writer, refresh)
 
 
 def _config(run_id: str) -> RunnableConfig:

@@ -18,7 +18,7 @@ from langgraph.checkpoint.base import (
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langsmith import tracing_context
 from langsmith.utils import tracing_is_enabled
-from pdfs import pdf_text, squeezed
+from pdfs import PNG, count_pictures, pdf_text, squeezed
 from pydantic import ValidationError
 
 from cover_letter_agent.export.pdf import ExportError, WholeLetter
@@ -171,9 +171,12 @@ def _open_runs(
     writer: Writer,
     refresh: Refresh = _same,
     report: Report = print,
+    signature: Path | None = None,
 ) -> AbstractAsyncContextManager[LetterRuns]:
     """One writer for every job ad. By default my files haven't changed."""
-    return open_runs(db, letters, lambda job: writer, refresh, report)
+    return open_runs(
+        db, letters, lambda job: writer, lambda job: signature, refresh, report
+    )
 
 
 def _assert_exported(
@@ -468,7 +471,8 @@ async def _save_old_run(db: Path, letters: Path, steps: type[OldSteps]) -> None:
     del old["recipient"], old["subject"]
     db.parent.mkdir()
     async with AsyncSqliteSaver.from_conn_string(str(db)) as saver:
-        graph = build_graph(steps(lambda job: FakeWriter(), letters, print), saver)
+        old_steps = steps(lambda job: FakeWriter(), lambda job: None, letters, print)
+        graph = build_graph(old_steps, saver)
         await graph.ainvoke(old, {"configurable": {"thread_id": "old"}}, version="v2")
 
 
@@ -564,7 +568,9 @@ async def test_if_the_writer_is_not_ready_a_send_back_saves_nothing(
 
     async with _open_runs(db, letters, FakeWriter()) as runs:
         letter = await runs.start(SAMPLE)
-    async with open_runs(db, letters, not_ready, _same, print) as runs:
+    async with open_runs(
+        db, letters, not_ready, lambda job: None, _same, print
+    ) as runs:
         with pytest.raises(RuntimeError, match="there is no .env"):
             await runs.decide(letter.run_id, SEND_BACK)
         assert await runs.get(letter.run_id) == letter
@@ -866,6 +872,39 @@ async def test_a_failed_export_needs_no_new_draft_and_no_new_approval(
         exported = await runs.retry(letter.run_id)
     assert exported.status == "exported"
     _assert_exported(exported, letter)
+
+
+async def test_my_signature_is_in_the_pdf_but_never_in_the_saved_run(
+    db: Path, letters: Path, tmp_path: Path
+) -> None:
+    signature = tmp_path / "signature.png"
+    signature.write_bytes(PNG)
+    async with _open_runs(db, letters, FakeWriter(), signature=signature) as runs:
+        letter = await runs.start(SAMPLE)
+        exported = await runs.decide(letter.run_id, APPROVE)
+    assert count_pictures(Path(exported.path)) == 1
+    saved = db.read_bytes()
+    assert PNG not in saved
+    assert b"signature.png" not in saved
+
+
+async def test_a_retry_takes_a_corrected_signature(
+    db: Path, letters: Path, tmp_path: Path
+) -> None:
+    signature = tmp_path / "signature.png"
+    signature.write_bytes(b"no picture")
+    # The broken writer shows that no step but the export runs again.
+    async with _open_runs(db, letters, FakeWriter()) as runs:
+        letter = await runs.start(SAMPLE)
+    async with _open_runs(db, letters, BrokenWriter(), signature=signature) as runs:
+        with pytest.raises(StepError, match=f"^{signature}: can't be read as a PNG"):
+            await runs.decide(letter.run_id, APPROVE)
+        assert not letters.exists()
+
+        signature.write_bytes(PNG)
+        exported = await runs.retry(letter.run_id)
+    assert exported.status == "exported"
+    assert count_pictures(Path(exported.path)) == 1
 
 
 async def test_an_error_of_the_export_does_not_hold_my_name(

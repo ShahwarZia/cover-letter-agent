@@ -85,7 +85,9 @@ def parse_args(argv: Sequence[str] | None) -> Args:
         help="export the letter as a PDF",
         description=(
             "Export the letter as a PDF, as the review shows it. Only your contact "
-            "details from me.toml and today's date are added."
+            "details from me.toml, today's date and your signature are added. The "
+            "signature is the picture signature.png next to me.toml. Without it, the "
+            "space above your name stays empty."
         ),
     )
     edit = commands.add_parser(

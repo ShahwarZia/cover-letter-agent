@@ -10,7 +10,8 @@ A review shows the whole letter: the company, the subject and the text. It ends 
 one of three ways: ``approve RUN`` exports the letter as a PDF, ``edit RUN FILE``
 changes any part of it, and ``send-back RUN COMMENT`` asks for a new text. After the
 last two you review the letter again.
-All three use your profile and your ``me.toml`` as they are now.
+All three use your profile and your ``me.toml`` as they are now. If there is a
+``signature.png`` next to ``me.toml``, the PDF has it above your name.
 If a step fails or you press Ctrl+C, ``retry RUN`` goes on at that step, or you
 decide on the last letter instead. If you haven't reviewed all of that letter yet,
 ``approve`` shows it to you and exports nothing. The next ``approve`` exports it.
@@ -31,6 +32,7 @@ import sqlite3
 import sys
 from collections.abc import Sequence
 from contextlib import AbstractAsyncContextManager
+from pathlib import Path
 
 from job_match_agent.profile import ProfileError
 from jobsuche_client import JobsucheClient
@@ -45,6 +47,7 @@ from cover_letter_agent.arguments import (
     ShowArgs,
     parse_args,
 )
+from cover_letter_agent.export.signature import find_signature
 from cover_letter_agent.inputs.job import Job, JobError
 from cover_letter_agent.inputs.load import (
     SAMPLE_REF,
@@ -62,7 +65,13 @@ from cover_letter_agent.output import (
     format_list,
     format_status,
 )
-from cover_letter_agent.paths import letters_folder, me_file, profile_file, runs_db
+from cover_letter_agent.paths import (
+    letters_folder,
+    me_file,
+    profile_file,
+    runs_db,
+    signature_file,
+)
 from cover_letter_agent.workflow.runs import (
     ContactDetailsError,
     DataFolderError,
@@ -163,7 +172,9 @@ def _open_runs() -> AbstractAsyncContextManager[LetterRuns]:
     def refresh(inputs: Inputs) -> Inputs:
         return refresh_inputs(inputs, profile_file(), me_file())
 
-    return open_runs(runs_db(), letters_folder(), _pick_writer, refresh, _report)
+    return open_runs(
+        runs_db(), letters_folder(), _pick_writer, _pick_signature, refresh, _report
+    )
 
 
 def _pick_writer(job: Job) -> Writer:
@@ -182,6 +193,11 @@ def _pick_writer(job: Job) -> Writer:
         report=_report,
     )
     return ModelWriter(chat)
+
+
+def _pick_signature(job: Job) -> Path | None:
+    """None for a sample run: the fictional person never gets your signature."""
+    return None if job.ref == SAMPLE_REF else find_signature(signature_file())
 
 
 def _report(line: str) -> None:

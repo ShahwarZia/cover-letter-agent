@@ -4,7 +4,7 @@ from io import BytesIO
 from pathlib import Path
 
 import pytest
-from pdfs import squeezed
+from pdfs import JPG, PNG, squeezed
 from pypdf import PdfReader
 
 from cover_letter_agent.export.pdf import (
@@ -31,8 +31,8 @@ def _letter(text: str, recipient: Sequence[str] = RECIPIENT) -> WholeLetter:
     return WholeLetter(CONTACT, recipient, SUBJECT, text, date(2026, 3, 9))
 
 
-def _read(letter: WholeLetter) -> PdfReader:
-    return PdfReader(BytesIO(letter_pdf(letter)))
+def _read(letter: WholeLetter, signature: Path | None = None) -> PdfReader:
+    return PdfReader(BytesIO(letter_pdf(letter, signature)))
 
 
 def _text(text: str) -> str:
@@ -96,10 +96,38 @@ def test_the_count_is_the_number_of_pages_in_the_pdf(lines: int, pages: int) -> 
     assert count_pages(letter) == pages
 
 
-def test_the_count_leaves_space_for_a_signature() -> None:
+def test_the_count_leaves_space_for_a_signature(tmp_path: Path) -> None:
+    signature = tmp_path / "signature.png"
+    signature.write_bytes(PNG)
     letter = _letter("Zeile\n" * 29)
     assert len(_read(letter).pages) == 1  # it just fits, but only without one
+    assert len(_read(letter, signature).pages) == 2
     assert count_pages(letter) == 2
+
+
+def test_the_signature_is_in_the_pdf(tmp_path: Path) -> None:
+    signature = tmp_path / "signature.png"
+    signature.write_bytes(PNG)
+    [page] = _read(_letter("Guten Tag"), signature).pages
+    assert len(page.images) == 1
+    [without] = _read(_letter("Guten Tag")).pages
+    assert len(without.images) == 0
+
+
+def test_a_jpg_with_the_name_of_a_png_is_refused(tmp_path: Path) -> None:
+    """Typst goes by the name of the file, so it refuses a renamed photo.
+
+    If a later version looks into the file instead, the place and the time of the photo
+    would get into the PDF. Then ``find_signature`` has to look into it too.
+    """
+    jpg, png = tmp_path / "signature.jpg", tmp_path / "signature.png"
+    jpg.write_bytes(JPG)
+    png.write_bytes(JPG)
+    letter = _letter("Guten Tag")
+    assert len(_read(letter, jpg).pages[0].images) == 1  # Typst can read this photo
+    with pytest.raises(ExportError) as caught:
+        letter_pdf(letter, png)
+    assert str(caught.value).startswith(f"{png}: can't be read as a PNG: failed to dec")
 
 
 def test_a_typst_error_is_an_export_error(
@@ -109,7 +137,7 @@ def test_a_typst_error_is_an_export_error(
     layout.write_text("#let x = (")
     monkeypatch.setattr("cover_letter_agent.export.pdf.LAYOUT", layout)
     with pytest.raises(ExportError, match="^Typst can't make the PDF: unclosed del"):
-        letter_pdf(_letter("Guten Tag"))
+        letter_pdf(_letter("Guten Tag"), None)
 
 
 @pytest.mark.parametrize(

@@ -32,7 +32,8 @@ def exported(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def graph(exported: Path) -> LetterGraph:
-    steps = LetterSteps(lambda job: FakeWriter(), exported.parents[1], print)
+    letters = exported.parents[1]
+    steps = LetterSteps(lambda job: FakeWriter(), lambda job: None, letters, print)
     return build_graph(steps, InMemorySaver())
 
 

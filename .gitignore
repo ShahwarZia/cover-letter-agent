@@ -19,6 +19,10 @@ wheels/
 data/
 .env
 
+# My signature belongs next to me.toml. Not signature.*, that would match signature.py.
+signature.png
+signature.jp*g
+
 # Saved runs: they hold letters. SQLite also writes them to runs.db-wal, which
 # *.db would miss.
 *.db*
