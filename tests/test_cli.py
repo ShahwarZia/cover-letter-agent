@@ -144,7 +144,7 @@ def service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeService:
     (tmp_path / ".env").write_text(SETTINGS)
     service = FakeService()
     client = partial(OpenAIChat, transport=httpx.MockTransport(service))
-    monkeypatch.setattr("cover_letter_agent.cli.OpenAIChat", client)
+    monkeypatch.setattr("cover_letter_agent.my_runs.OpenAIChat", client)
     return service
 
 
@@ -218,7 +218,7 @@ def _let_the_writer_raise(patch: pytest.MonkeyPatch, error: Exception) -> None:
         async def write(self, request: LetterRequest) -> Draft:
             raise error
 
-    patch.setattr("cover_letter_agent.cli.FakeWriter", Writer)
+    patch.setattr("cover_letter_agent.my_runs.FakeWriter", Writer)
 
 
 @pytest.fixture
@@ -243,7 +243,7 @@ def _press_ctrl_c_while_the_writer_works(
             await asyncio.sleep(10)
             raise AssertionError("Ctrl+C did nothing")
 
-    patch.setattr("cover_letter_agent.cli.FakeWriter", Writer)
+    patch.setattr("cover_letter_agent.my_runs.FakeWriter", Writer)
 
 
 def _assert_one_error_line(capsys: Capsys, *parts: str) -> None:
@@ -788,6 +788,7 @@ def test_serve_runs_until_ctrl_c() -> None:
     ) as server:
         try:
             answer = _first_answer(f"http://127.0.0.1:{port}/jobs")
+            letters = httpx.get(f"http://127.0.0.1:{port}/letters", timeout=5.0)
             server.send_signal(signal.SIGINT)
             out, err = server.communicate(timeout=10)
         finally:
@@ -798,6 +799,9 @@ def test_serve_runs_until_ctrl_c() -> None:
     assert out == ""
     assert '"GET /jobs HTTP/1.1" 409' in err
     assert f"WARNING:  {profile_file()}: no profile yet" in err
+    # A waiting page asks for the letters all the time, so this has no line.
+    assert letters.json() == []
+    assert "/letters" not in err
     assert "cover-letter list" not in err
 
 

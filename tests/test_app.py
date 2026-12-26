@@ -1,14 +1,20 @@
+import json
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import partial
 
+import httpx
 import pytest
-from ba import FakeBA, local_client
+from ba import REF, FakeBA, local_client
 from fastapi.testclient import TestClient
 from job_match_agent.board import JobBoard
 from jobsuche_client import JobsucheClient
 
 from cover_letter_agent.api.app import create_app
+from cover_letter_agent.cli import main
 from cover_letter_agent.inputs.load import SAMPLES, load_sample
+from cover_letter_agent.llm.client import OpenAIChat
 from cover_letter_agent.paths import profile_file
 
 
@@ -66,6 +72,34 @@ def test_by_default_it_asks_the_ba_with_my_saved_profile(
     ]
 
 
+def _write_letter(request: httpx.Request) -> httpx.Response:
+    paragraph = {"facts": ["F1"], "text": "Seit 2022 baue ich Webanwendungen."}
+    letter = json.dumps({"paragraphs": [paragraph], "gaps": []})
+    return httpx.Response(200, json={"choices": [{"message": {"content": letter}}]})
+
+
+@pytest.mark.usefixtures("sample_files")
+def test_by_default_it_shares_the_letters_with_the_terminal(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Both save them in my data folder, and the model in my settings writes them."""
+    ba = FakeBA()
+    monkeypatch.setattr(
+        "cover_letter_agent.api.board.JobsucheClient", lambda **_: ba.open()
+    )
+    model = partial(OpenAIChat, transport=httpx.MockTransport(_write_letter))
+    monkeypatch.setattr("cover_letter_agent.my_runs.OpenAIChat", model)
+
+    with local_client(create_app()) as api:
+        run_id = api.post("/letters", json={"ref": REF}).json()["run_id"]
+        for _ in range(500):
+            if api.get(f"/letters/{run_id}").json()["state"]["kind"] == "review":
+                break
+            time.sleep(0.01)
+    assert main(["list"]) == 0
+    assert capsys.readouterr().out.startswith(f"{run_id}  waiting     version 1  ")
+
+
 @pytest.mark.parametrize(
     ("address", "status"),
     [
@@ -87,3 +121,51 @@ def test_no_website_may_read_an_answer() -> None:
     with local_client(app) as browser:
         answer = browser.get("/jobs", headers={"Origin": "http://website.example"})
     assert "access-control-allow-origin" not in answer.headers
+
+
+# The web app makes its types from the schema. So what isn't there doesn't exist for it.
+@pytest.mark.parametrize(
+    ("method", "path", "errors"),
+    [
+        ("get", "/jobs", ["409", "502"]),
+        ("get", "/jobs/{ref}", ["404", "409", "502"]),
+        ("post", "/letters", ["404", "409", "502"]),
+        ("get", "/letters", []),
+        ("get", "/letters/{run_id}", ["404"]),
+    ],
+)
+def test_the_schema_names_each_error(method: str, path: str, errors: list[str]) -> None:
+    """FastAPI adds the 422 itself."""
+    route = create_app().openapi()["paths"][path][method]
+    problem = {"$ref": "#/components/schemas/Problem"}
+    named = [
+        status
+        for status, answer in route["responses"].items()
+        if answer["content"]["application/json"]["schema"] == problem
+    ]
+    assert sorted(named) == errors
+
+
+@pytest.mark.parametrize(
+    ("union", "kinds"),
+    [
+        (
+            "State",
+            ["exported", "failed", "queued", "review", "stopped", "writing"],
+        ),
+        (
+            "Step",
+            ["asks_once_more", "corrects", "no_answer", "no_schema", "not_corrected"],
+        ),
+    ],
+)
+def test_the_schema_tells_the_states_and_the_steps_apart(
+    union: str, kinds: list[str]
+) -> None:
+    """Without a ``kind`` of its own, TypeScript couldn't say which one it is."""
+    schemas = create_app().openapi()["components"]["schemas"]
+    found: list[str] = []
+    for member in schemas[union]["anyOf"]:
+        kind = schemas[member["$ref"].rpartition("/")[2]]["properties"]["kind"]
+        found += kind["enum"] if "enum" in kind else [kind["const"]]
+    assert sorted(found) == kinds

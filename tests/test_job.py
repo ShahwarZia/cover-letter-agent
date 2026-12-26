@@ -4,7 +4,13 @@ import traceback
 import pytest
 from jobsuche_client import JobDetails, JobsucheError
 
-from cover_letter_agent.inputs.job import Job, JobError, load_job
+from cover_letter_agent.inputs.job import (
+    Job,
+    JobBoardError,
+    JobError,
+    JobGoneError,
+    load_job,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -95,24 +101,19 @@ async def test_a_long_text_is_cut_once_it_is_cleaned() -> None:
     assert job.text == "a" * 6_000
 
 
-UNREADABLE = "the BA job board sent an answer that can't be read"
-NO_TEXT = f"the job ad '{REF}' has no text"
+GONE = JobGoneError(f"there is no job ad '{REF}'")
+NO_ANSWER = JobBoardError("the BA job board didn't answer")
+HTTP_503 = JobBoardError("the BA job board answered with HTTP 503")
+UNREADABLE = JobBoardError("the BA job board sent an answer that can't be read")
+NO_TEXT = JobError(f"the job ad '{REF}' has no text")
 
 
 @pytest.mark.parametrize(
-    ("answer", "message"),
+    ("answer", "error"),
     [
-        pytest.param(
-            JobsucheError(404, URL), f"there is no job ad '{REF}'", id="no-such-ad"
-        ),
-        pytest.param(
-            JobsucheError(None, URL), "the BA job board didn't answer", id="no-answer"
-        ),
-        pytest.param(
-            JobsucheError(503, URL),
-            "the BA job board answered with HTTP 503",
-            id="other-status",
-        ),
+        pytest.param(JobsucheError(404, URL), GONE, id="no-such-ad"),
+        pytest.param(JobsucheError(None, URL), NO_ANSWER, id="no-answer"),
+        pytest.param(JobsucheError(503, URL), HTTP_503, id="other-status"),
         pytest.param(b"<html>", UNREADABLE, id="bad-json"),
         pytest.param(b'{"firma": "\xff"}', UNREADABLE, id="bad-bytes"),
         pytest.param(b"{}", UNREADABLE, id="missing-fields"),
@@ -123,10 +124,11 @@ NO_TEXT = f"the job ad '{REF}' has no text"
     ],
 )
 async def test_an_ad_that_cant_be_used(
-    answer: bytes | JobsucheError, message: str
+    answer: bytes | JobsucheError, error: JobError
 ) -> None:
     with pytest.raises(JobError) as caught:
         await load_job(REF, FakeSource(answer))
-    assert str(caught.value) == message
+    assert type(caught.value) is type(error)
+    assert str(caught.value) == str(error)
     # Not even a traceback shows the URL.
     assert URL not in "".join(traceback.format_exception(caught.value))

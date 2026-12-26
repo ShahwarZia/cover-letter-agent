@@ -34,8 +34,6 @@ import asyncio
 import sqlite3
 import sys
 from collections.abc import Sequence
-from contextlib import AbstractAsyncContextManager
-from pathlib import Path
 
 from job_match_agent.profile import ProfileError
 from jobsuche_client import JobsucheClient
@@ -52,18 +50,11 @@ from cover_letter_agent.arguments import (
     parse_args,
 )
 from cover_letter_agent.events import Event
-from cover_letter_agent.export.signature import find_signature
-from cover_letter_agent.inputs.job import Job, JobError
-from cover_letter_agent.inputs.load import (
-    SAMPLE_REF,
-    Inputs,
-    load_inputs,
-    load_sample,
-    refresh_inputs,
-)
+from cover_letter_agent.inputs.job import JobError
+from cover_letter_agent.inputs.load import load_inputs, load_sample
 from cover_letter_agent.inputs.me import MeError
-from cover_letter_agent.llm.client import OpenAIChat
 from cover_letter_agent.llm.settings import SettingsError, load_settings
+from cover_letter_agent.my_runs import open_my_runs
 from cover_letter_agent.output import (
     format_changed,
     format_event,
@@ -71,28 +62,17 @@ from cover_letter_agent.output import (
     format_list,
     format_status,
 )
-from cover_letter_agent.paths import (
-    letters_folder,
-    me_file,
-    profile_file,
-    runs_db,
-    signature_file,
-)
+from cover_letter_agent.paths import me_file, profile_file, runs_db
 from cover_letter_agent.workflow.runs import (
     ContactDetailsError,
     DataFolderError,
     Letter,
-    LetterRuns,
     NoDecisionError,
     NothingToRetryError,
     NotReviewedError,
     StepError,
     UnknownRunError,
-    open_runs,
 )
-from cover_letter_agent.writer.fake import FakeWriter
-from cover_letter_agent.writer.model import ModelWriter
-from cover_letter_agent.writer.types import Writer
 
 EXIT_OK = 0
 EXIT_RUNTIME = 1
@@ -168,7 +148,7 @@ async def _run(args: LetterArgs) -> None:
     if isinstance(args, DraftArgs):
         await _draft(args.ref)
         return
-    async with _open_runs() as runs:
+    async with open_my_runs(_report) as runs:
         if isinstance(args, ListArgs):
             _print_list(await runs.pending())
         elif isinstance(args, ShowArgs):
@@ -190,40 +170,8 @@ async def _draft(ref: str | None) -> None:
         load_settings()  # only for its error, before anything else is loaded
         async with JobsucheClient(timeout=10.0, max_retries=1) as client:
             inputs = await load_inputs(ref, client, profile_file(), me_file())
-    async with _open_runs() as runs:
+    async with open_my_runs(_report) as runs:
         _print_letter(await runs.start(inputs))
-
-
-def _open_runs() -> AbstractAsyncContextManager[LetterRuns]:
-    def refresh(inputs: Inputs) -> Inputs:
-        return refresh_inputs(inputs, profile_file(), me_file())
-
-    return open_runs(
-        runs_db(), letters_folder(), _pick_writer, _pick_signature, refresh, _report
-    )
-
-
-def _pick_writer(job: Job) -> Writer:
-    """The fake for a sample run, which stays offline. Otherwise a model.
-
-    Raises ``SettingsError``. Loads the settings only here, so that the commands
-    that need no writer also work without them.
-    """
-    if job.ref == SAMPLE_REF:
-        return FakeWriter()
-    settings = load_settings()
-    chat = OpenAIChat(
-        base_url=str(settings.base_url),
-        models=settings.models,
-        api_key=settings.api_key,
-        report=_report,
-    )
-    return ModelWriter(chat)
-
-
-def _pick_signature(job: Job) -> Path | None:
-    """None for a sample run: the fictional person never gets your signature."""
-    return None if job.ref == SAMPLE_REF else find_signature(signature_file())
 
 
 def _report(event: Event) -> None:

@@ -6,6 +6,7 @@ prints a line, and a web page needs to know which step it is.
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Literal
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,7 @@ class NoAnswer:
     model: str
     reason: str  # for example "HTTP 503"
     next_model: str | None  # the one that is asked now, None after the last one
+    kind: Literal["no_answer"] = "no_answer"
 
 
 @dataclass(frozen=True)
@@ -30,6 +32,7 @@ class AsksOnceMore:
 
     models: tuple[str, ...]
     pause: float  # in seconds
+    kind: Literal["asks_once_more"] = "asks_once_more"
 
 
 @dataclass(frozen=True)
@@ -37,6 +40,7 @@ class NoSchema:
     """The model takes no JSON schema, so it is asked again without one."""
 
     model: str
+    kind: Literal["no_schema"] = "no_schema"
 
 
 @dataclass(frozen=True)
@@ -45,6 +49,7 @@ class Corrects:
 
     version: int  # of the letter with the problems
     problems: tuple[str, ...]
+    kind: Literal["corrects"] = "corrects"
 
 
 @dataclass(frozen=True)
@@ -53,9 +58,14 @@ class NotCorrected:
 
     version: int
     reason: str
+    kind: Literal["not_corrected"] = "not_corrected"
 
 
-type Event = AsksModel | NoAnswer | AsksOnceMore | NoSchema | Corrects | NotCorrected
+# What the web page shows while it waits. It gets them as JSON, and there only ``kind``
+# says which one it is.
+type Step = NoAnswer | AsksOnceMore | NoSchema | Corrects | NotCorrected
+
+type Event = AsksModel | Step
 
 # Gets each event while a letter is written.
 type Report = Callable[[Event], None]

@@ -1,5 +1,7 @@
 """Runs the API on this PC, with the web server uvicorn."""
 
+import logging
+import re
 from copy import deepcopy
 
 import uvicorn
@@ -15,6 +17,19 @@ HOST = "127.0.0.1"
 # for the whole search, up to a minute if the job board is slow.
 STOP_TIMEOUT = 5
 
+# uvicorn's line for a request that only asks how the letters are doing, if it works:
+# 127.0.0.1:50000 - "GET /letters/0123456789ab HTTP/1.1" 200
+_ASKS_FOR_LETTERS = re.compile(r'"GET /letters(/\w+)? HTTP/\S+" 200$')
+
+
+def needs_a_line(record: logging.LogRecord) -> bool:
+    """For all requests but the ones above.
+
+    The web app sends one every two seconds while a letter is written. With a line for
+    each, nobody would find a warning in the terminal any more.
+    """
+    return _ASKS_FOR_LETTERS.search(record.getMessage()) is None
+
 
 def serve(port: int) -> None:
     """Runs until Ctrl+C, then returns normally.
@@ -24,6 +39,7 @@ def serve(port: int) -> None:
     logs = deepcopy(LOGGING_CONFIG)
     # uvicorn writes a line for each request to stdout. Here that is only for results.
     logs["handlers"]["access"]["stream"] = "ext://sys.stderr"
+    logs["handlers"]["access"]["filters"] = [needs_a_line]
     # The warnings of the API get the same form as uvicorn's lines.
     logs["loggers"]["cover_letter_agent"] = {"handlers": ["default"]}
     uvicorn.run(

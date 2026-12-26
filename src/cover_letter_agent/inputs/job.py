@@ -31,6 +31,14 @@ class JobError(Exception):
     """The job ad can't be used. The message never holds the BA's URL."""
 
 
+class JobGoneError(JobError):
+    """There is no such job ad, or it is gone."""
+
+
+class JobBoardError(JobError):
+    """The job board gave no usable answer. A second try can help."""
+
+
 class JobSource(Protocol):
     """Where the ad comes from. ``JobsucheClient`` fits."""
 
@@ -43,10 +51,12 @@ async def load_job(ref: str, source: JobSource) -> Job:
         details = await source.details(ref)
     except JobsucheError as exc:
         # "from None", because the text of a JobsucheError holds the BA's URL.
-        raise JobError(_no_ad(ref, exc.status_code)) from None
+        raise _no_ad(ref, exc.status_code) from None
     except ValueError:
         # Bad JSON, bad bytes and missing fields are all ValueErrors.
-        raise JobError("the BA job board sent an answer that can't be read") from None
+        raise JobBoardError(
+            "the BA job board sent an answer that can't be read"
+        ) from None
 
     text = clean_lines(details.description or "").strip()
     if not text:
@@ -77,9 +87,9 @@ def _joined(*parts: str | None) -> str:
     return clean(" ".join(part for part in parts if part)).strip()
 
 
-def _no_ad(ref: str, status_code: int | None) -> str:
+def _no_ad(ref: str, status_code: int | None) -> JobError:
     if status_code is None:
-        return "the BA job board didn't answer"
+        return JobBoardError("the BA job board didn't answer")
     if status_code == 404:
-        return f"there is no job ad {ref!r}"
-    return f"the BA job board answered with HTTP {status_code}"
+        return JobGoneError(f"there is no job ad {ref!r}")
+    return JobBoardError(f"the BA job board answered with HTTP {status_code}")
