@@ -12,6 +12,7 @@ from cover_letter_agent.export.pdf import (
     WholeLetter,
     count_pages,
     letter_pdf,
+    letter_pictures,
     pdf_name,
 )
 from cover_letter_agent.inputs.me import Contact
@@ -103,6 +104,22 @@ def test_the_count_leaves_space_for_a_signature(tmp_path: Path) -> None:
     assert len(_read(letter).pages) == 1  # it just fits, but only without one
     assert len(_read(letter, signature).pages) == 2
     assert count_pages(letter) == 2
+    assert len(letter_pictures(letter, signed=True)) == 2
+    assert len(letter_pictures(letter, signed=False)) == 1
+
+
+def test_a_picture_shows_that_the_font_has_no_emoji() -> None:
+    """The PDF has a box with a cross there. So must the picture, or I notice it late.
+
+    Two different emojis give the same picture then, because both are only the box.
+    """
+
+    def picture(sign: str) -> bytes:
+        [page] = letter_pictures(_letter(f"Guten Tag {sign}"), signed=False)
+        return page
+
+    assert picture("🚀") == picture("🎉")
+    assert picture("a") != picture("b")
 
 
 def test_the_signature_is_in_the_pdf(tmp_path: Path) -> None:

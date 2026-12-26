@@ -1,6 +1,6 @@
 import asyncio
 import sqlite3
-from collections.abc import Coroutine
+from collections.abc import AsyncIterator, Coroutine
 from contextlib import AbstractAsyncContextManager, closing
 from dataclasses import replace
 from pathlib import Path
@@ -13,6 +13,7 @@ from langgraph.checkpoint.base import (
     ChannelVersions,
     Checkpoint,
     CheckpointMetadata,
+    CheckpointTuple,
     empty_checkpoint,
 )
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -21,7 +22,8 @@ from langsmith.utils import tracing_is_enabled
 from pdfs import PNG, count_pictures, pdf_text, squeezed
 from pydantic import ValidationError
 
-from cover_letter_agent.export.pdf import ExportError, WholeLetter
+from cover_letter_agent.events import Corrects, Event, NotCorrected, Report
+from cover_letter_agent.export.pdf import ExportError, WholeLetter, letter_pictures
 from cover_letter_agent.heading import new_subject
 from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.inputs.load import Inputs, load_sample
@@ -32,16 +34,18 @@ from cover_letter_agent.workflow.runs import (
     ContactDetailsError,
     Letter,
     LetterRuns,
+    NamedFact,
     NoDecisionError,
     NothingToRetryError,
     NotReviewedError,
+    OutdatedError,
     Refresh,
     StepError,
     UnknownRunError,
     open_runs,
 )
 from cover_letter_agent.workflow.state import Decision, LetterState, new_state
-from cover_letter_agent.workflow.steps import LetterSteps, Report
+from cover_letter_agent.workflow.steps import LetterSteps
 from cover_letter_agent.writer.fake import FakeWriter
 from cover_letter_agent.writer.prompt import with_facts
 from cover_letter_agent.writer.types import (
@@ -225,6 +229,84 @@ async def test_a_run_saves_the_letter_with_its_facts_and_its_gaps(
     assert letter.gaps == DRAFT.gaps
 
 
+async def test_a_new_letter_is_saved_before_it_is_written(
+    db: Path, letters: Path
+) -> None:
+    """So it isn't lost if the program stops while it waits for its turn."""
+    async with _open_runs(db, letters, BrokenWriter()) as runs:
+        created = await runs.create(SAMPLE)
+        assert await runs.all() == [created]
+    assert (created.status, created.version, created.text) == ("unfinished", 0, "")
+    assert created.job == SAMPLE.job
+    assert created.subject == tuple(new_subject(SAMPLE.job))
+
+    async with _open_runs(db, letters, RecordingWriter()) as runs:
+        written = await runs.retry(created.run_id)
+        at_once = await runs.start(SAMPLE)
+    assert (written.status, written.version) == ("waiting", 1)
+    assert written == replace(at_once, run_id=written.run_id)
+
+
+async def test_a_send_back_is_saved_before_the_new_letter_is_written(
+    db: Path, letters: Path
+) -> None:
+    async with _open_runs(db, letters, FakeWriter()) as runs:
+        letter = await runs.start(SAMPLE)
+    async with _open_runs(db, letters, BrokenWriter()) as runs:
+        saved = await runs.decide(letter.run_id, SEND_BACK, write=False)
+    assert saved == replace(letter, status="unfinished", decided=1)
+
+    writer = RecordingWriter()
+    async with _open_runs(db, letters, writer) as runs:
+        written = await runs.retry(letter.run_id)
+    assert (written.status, written.version) == ("waiting", 2)
+    assert [request.comment for request in writer.requests] == ["Bitte kürzer."]
+
+
+@pytest.mark.parametrize(
+    ("decision", "status"),
+    [(APPROVE, "exported"), (Decision(action="edit", text="Mein Text"), "waiting")],
+)
+async def test_the_other_decisions_leave_nothing_to_write_later(
+    decision: Decision, status: str, db: Path, letters: Path
+) -> None:
+    async with _open_runs(db, letters, FakeWriter()) as runs:
+        letter = await runs.start(SAMPLE)
+        decided = await runs.decide(letter.run_id, decision, write=False)
+    assert decided.status == status
+
+
+async def test_a_review_shows_the_facts_that_the_letter_names(
+    db: Path, letters: Path
+) -> None:
+    """With their text and their place, so that I can compare them with the letter."""
+    draft = Draft(
+        paragraphs=(
+            Paragraph(facts=("F4", "F1"), text="Ich habe einen Bachelor."),
+            # Not every service keeps the model from making up an ID.
+            Paragraph(facts=("L1", "F1", "F99"), text="Ich spreche Englisch."),
+        ),
+        gaps=(),
+    )
+    async with _open_runs(db, letters, AnsweringWriter(draft, draft)) as runs:
+        letter = await runs.start(SAMPLE)
+        assert "paragraph 2: there is no fact F99" in letter.problems
+        assert await runs.facts(letter) == {
+            "F1": NamedFact(
+                SAMPLE.me.facts["F1"], Place(kind="work", employer="Muster Web GmbH")
+            ),
+            "F4": NamedFact(SAMPLE.me.facts["F4"], Place(kind="education")),
+            "L1": NamedFact("Sprachen: Deutsch fließend, Englisch sehr gut", None),
+        }
+        # The text is mine now, so no fact belongs to it any more.
+        edit = Decision(action="edit", text="Mein Text")
+        assert await runs.facts(await runs.decide(letter.run_id, edit)) == {}
+        # Another window can delete the run while this one still has the letter.
+        await runs.discard(letter.run_id)
+        with pytest.raises(UnknownRunError):
+            await runs.facts(letter)
+
+
 async def test_the_writer_gets_the_saved_inputs_without_the_contact_details(
     db: Path, letters: Path
 ) -> None:
@@ -256,8 +338,8 @@ async def test_the_writer_corrects_a_letter_with_a_problem(
     db: Path, letters: Path
 ) -> None:
     writer = AnsweringWriter(FALSE_DRAFT, DRAFT)
-    lines: list[str] = []
-    async with _open_runs(db, letters, writer, report=lines.append) as runs:
+    events: list[Event] = []
+    async with _open_runs(db, letters, writer, report=events.append) as runs:
         letter = await runs.start(SAMPLE)
     assert (letter.status, letter.version, letter.problems) == ("waiting", 2, ())
     assert letter.text == letter_text([part.text for part in DRAFT.paragraphs])
@@ -267,10 +349,7 @@ async def test_the_writer_corrects_a_letter_with_a_problem(
     assert correction == replace(
         draft, previous=with_facts(FALSE_DRAFT.paragraphs), problems=(PROBLEM,)
     )
-    assert lines == [
-        "the check found problems in version 1, now correcting them:",
-        f"  {PROBLEM}",
-    ]
+    assert events == [Corrects(version=1, problems=(PROBLEM,))]
 
 
 async def test_a_letter_of_two_pages_goes_back_without_my_contact_details(
@@ -305,13 +384,13 @@ async def test_if_the_writer_cannot_correct_a_letter_it_waits_with_its_problems(
     db: Path, letters: Path
 ) -> None:
     writer = AnsweringWriter(FALSE_DRAFT, WriterError("HTTP 503"))
-    lines: list[str] = []
-    async with _open_runs(db, letters, writer, report=lines.append) as runs:
+    events: list[Event] = []
+    async with _open_runs(db, letters, writer, report=events.append) as runs:
         letter = await runs.start(SAMPLE)
         assert (letter.status, letter.version) == ("waiting", 1)
         assert letter.paragraphs == FALSE_DRAFT.paragraphs
         assert letter.problems == (PROBLEM,)
-        assert lines[-1] == "version 1 stays as it is: HTTP 503"
+        assert events[-1] == NotCorrected(version=1, reason="HTTP 503")
         exported = await runs.decide(letter.run_id, APPROVE)
     assert (exported.status, exported.version) == ("exported", 1)
 
@@ -353,10 +432,15 @@ async def test_an_approval_after_a_bug_in_the_correction_first_shows_the_letter(
     _assert_exported(exported, not_corrected)
 
 
+@pytest.mark.parametrize("version", [None, 2])
 async def test_an_approval_never_exports_a_letter_that_i_have_not_reviewed(
-    db: Path, letters: Path
+    version: int | None, db: Path, letters: Path
 ) -> None:
-    """I send letter 1 back and press Ctrl+C while the model corrects letter 2."""
+    """I send letter 1 back and press Ctrl+C while the model corrects letter 2.
+
+    The web page names the version that it shows me. That is no review yet: if the
+    program stops a bit earlier, before the check, the page can't show me the problems.
+    """
     writer = SlowWriter(DRAFT, FALSE_DRAFT)
     async with _open_runs(db, letters, writer) as runs:
         first = await runs.start(SAMPLE)
@@ -367,15 +451,36 @@ async def test_an_approval_never_exports_a_letter_that_i_have_not_reviewed(
         [stopped] = await runs.pending()
         assert (stopped.status, stopped.version) == ("unfinished", 2)
         with pytest.raises(NotReviewedError, match="^version 2 was not exp") as caught:
-            await runs.decide(first.run_id, APPROVE)
+            await runs.decide(first.run_id, APPROVE, version=version)
         assert not letters.exists()
         shown = caught.value.letter
         assert shown == replace(stopped, status="waiting")
         assert shown.paragraphs == FALSE_DRAFT.paragraphs
         assert shown.problems == (PROBLEM,)
 
-        exported = await runs.decide(first.run_id, APPROVE)
+        exported = await runs.decide(first.run_id, APPROVE, version=version)
     _assert_exported(exported, shown)
+
+
+@pytest.mark.parametrize(
+    "decision", [APPROVE, SEND_BACK, Decision(action="edit", text="Mein Text")]
+)
+async def test_a_decision_on_an_older_version_changes_nothing(
+    decision: Decision, db: Path, letters: Path
+) -> None:
+    """The page in one tab still shows letter 1, and I have sent it back in another."""
+    async with _open_runs(db, letters, FakeWriter()) as runs:
+        first = await runs.start(SAMPLE)
+        second = await runs.decide(first.run_id, SEND_BACK, version=1)
+        with pytest.raises(
+            OutdatedError, match="^version 1 is not the last one, version 2 is$"
+        ):
+            await runs.decide(first.run_id, decision, version=1)
+        assert await runs.get(first.run_id) == second
+        assert not letters.exists()
+
+        decided = await runs.decide(first.run_id, decision, version=2)
+    assert decided != second
 
 
 async def test_a_run_stopped_right_after_a_step_goes_on_with_what_show_prints(
@@ -529,6 +634,7 @@ async def test_a_run_saved_by_older_code_still_works(db: Path, letters: Path) ->
     async with _open_runs(db, letters, FailingWriter()) as runs:
         [letter] = await runs.pending()
         assert (letter.text, letter.paragraphs, letter.gaps) == ("Alter Brief", (), ())
+        assert await runs.facts(letter) == {}
         assert letter.job == SAMPLE.job.model_copy(update={"street": "", "city": ""})
         with pytest.raises(StepError):
             await runs.decide("old", SEND_BACK)
@@ -536,8 +642,12 @@ async def test_a_run_saved_by_older_code_still_works(db: Path, letters: Path) ->
     writer = RecordingWriter()
     async with _open_runs(db, letters, writer) as runs:
         # After the failure this checks the old letter first.
-        sent_back = await runs.decide("old", SEND_BACK)
+        await runs.decide("old", SEND_BACK, write=False)
+        assert writer.requests == []
+        sent_back = await runs.retry("old")
         assert sent_back.paragraphs == DRAFT.paragraphs
+        facts = await runs.facts(sent_back)
+        assert facts["F1"] == NamedFact(SAMPLE.me.facts["F1"], None)  # it had no places
         exported = await runs.decide("old", APPROVE)
     [request] = writer.requests
     assert request.facts == SAMPLE.me.facts
@@ -668,6 +778,25 @@ async def test_an_export_uses_my_new_contact_details(
             assert letter.changed == ("profile", "me")
         exported = await runs.decide(letter.run_id, APPROVE)
     _assert_exported(exported, letter, _my_new_files(SAMPLE).me.contact)
+
+
+async def test_the_pictures_show_the_same_letter_that_an_approval_exports(
+    db: Path, letters: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    exported: list[WholeLetter] = []
+
+    def export(letter: WholeLetter, signature: Path | None) -> bytes:
+        exported.append(letter)
+        return b"%PDF"
+
+    monkeypatch.setattr("cover_letter_agent.workflow.steps.letter_pdf", export)
+    async with _open_runs(db, letters, FakeWriter(), _my_new_files) as runs:
+        letter = await runs.start(SAMPLE)
+        pictures = await runs.pages(letter, fresh=True)
+        assert pictures != await runs.pages(letter, fresh=False)  # my old phone number
+        await runs.decide(letter.run_id, APPROVE)
+    [whole] = exported
+    assert pictures == letter_pictures(whole, signed=False)
 
 
 async def test_if_a_file_cannot_be_used_the_run_still_waits(
@@ -920,22 +1049,25 @@ async def test_an_error_of_the_export_does_not_hold_my_name(
     assert str(caught.value) == f"{folder}: Is a directory"
 
 
-@pytest.fixture(params=["failed", "unfinished"])
+@pytest.fixture(params=["failed", "stopped", "only_saved"])
 async def sent_back(request: pytest.FixtureRequest, db: Path, letters: Path) -> Letter:
-    """The first letter of a run whose second draft failed or was stopped."""
+    """The first letter of a run whose second draft isn't written."""
     async with _open_runs(db, letters, FakeWriter()) as runs:
         letter = await runs.start(SAMPLE)
+        if request.param == "only_saved":
+            await runs.decide(letter.run_id, SEND_BACK, write=False)
     if request.param == "failed":
         async with _open_runs(db, letters, FailingWriter()) as runs:
             with pytest.raises(StepError):
                 await runs.decide(letter.run_id, SEND_BACK)
-    else:
+    if request.param == "stopped":
         writer = SlowWriter()
         async with _open_runs(db, letters, writer) as runs:
             await _stop(runs.decide(letter.run_id, SEND_BACK), writer)
     async with _open_runs(db, letters, BrokenWriter()) as runs:
         sent_back = await runs.get(letter.run_id)
-    assert (sent_back.status, sent_back.text) == (request.param, letter.text)
+    status = "failed" if request.param == "failed" else "unfinished"
+    assert (sent_back.status, sent_back.text) == (status, letter.text)
     return letter
 
 
@@ -994,7 +1126,9 @@ async def test_a_letter_can_be_sent_back_again_after_a_failed_or_stopped_send_ba
 
     writer = RecordingWriter()
     async with _open_runs(db, letters, writer) as runs:
-        letter = await runs.decide(sent_back.run_id, again)
+        await runs.decide(sent_back.run_id, again, write=False)
+        assert writer.requests == []
+        letter = await runs.retry(sent_back.run_id)
     assert (letter.status, letter.version) == ("waiting", 2)
     assert [request.comment for request in writer.requests] == ["Bitte länger."]
 
@@ -1083,7 +1217,7 @@ async def test_a_waiting_or_exported_run_has_nothing_to_retry(
 async def test_a_run_killed_at_its_start_does_not_break_the_list(
     db: Path, letters: Path
 ) -> None:
-    """LangGraph's first save of a run holds no values yet."""
+    """In older code, the first save of a run held no values."""
     db.parent.mkdir()
     async with AsyncSqliteSaver.from_conn_string(str(db)) as saver:
         await saver.aput(
@@ -1120,11 +1254,12 @@ async def test_a_discarded_run_leaves_nothing_in_the_database(
 
     async with _open_runs(db, letters, FakeWriter()) as runs:
         await runs.discard(letter.run_id)
+        # At once, and not only when the file is closed: the server keeps it open.
+        assert b"030 23125999" not in _saved_bytes(db)
+        assert letter.run_id.encode() not in _saved_bytes(db)
         with pytest.raises(UnknownRunError):
             await runs.get(letter.run_id)
         assert await runs.pending() == [kept]
-    assert b"030 23125999" not in _saved_bytes(db)
-    assert letter.run_id.encode() not in _saved_bytes(db)
     assert Path(exported.path).exists()
 
 
@@ -1165,16 +1300,34 @@ async def test_a_run_that_newer_code_cannot_read_can_be_discarded(
         assert await runs.pending() == []
 
 
-async def test_pending_lists_the_last_changed_run_first(
-    db: Path, letters: Path
-) -> None:
+async def test_the_last_changed_run_comes_first(db: Path, letters: Path) -> None:
     async with _open_runs(db, letters, FakeWriter()) as runs:
         first = await runs.start(SAMPLE)
         second = await runs.start(SAMPLE)
         third = await runs.start(SAMPLE)
-        await runs.decide(third.run_id, APPROVE)
+        third = await runs.decide(third.run_id, APPROVE)
         first = await runs.decide(first.run_id, SEND_BACK)
+        assert await runs.all() == [first, third, second]
         assert await runs.pending() == [first, second]
+
+
+async def test_a_run_that_another_window_deletes_meanwhile_is_not_in_the_list(
+    db: Path, letters: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The list reads the IDs first and then each run."""
+    read_ids = AsyncSqliteSaver.alist
+    async with _open_runs(db, letters, FakeWriter()) as runs:
+        kept, deleted = await runs.start(SAMPLE), await runs.start(SAMPLE)
+
+        async def alist(
+            self: AsyncSqliteSaver, config: RunnableConfig | None
+        ) -> AsyncIterator[CheckpointTuple]:
+            async for saved in read_ids(self, config):
+                yield saved
+            await self.adelete_thread(deleted.run_id)
+
+        monkeypatch.setattr(AsyncSqliteSaver, "alist", alist)
+        assert await runs.all() == [kept]
 
 
 async def test_tracing_is_off_in_every_step(db: Path, letters: Path) -> None:
@@ -1185,3 +1338,27 @@ async def test_tracing_is_off_in_every_step(db: Path, letters: Path) -> None:
             letter = await runs.start(SAMPLE)
             await runs.decide(letter.run_id, SEND_BACK)
     assert writer.tracing == [False] * 4
+
+
+async def test_tracing_is_off_while_a_run_is_only_saved(
+    db: Path, letters: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No step runs here, but LangGraph would send the inputs to LangSmith."""
+    tracing: list[object] = []
+    save = AsyncSqliteSaver.aput
+
+    async def aput(
+        self: AsyncSqliteSaver,
+        config: RunnableConfig,
+        checkpoint: Checkpoint,
+        metadata: CheckpointMetadata,
+        new_versions: ChannelVersions,
+    ) -> RunnableConfig:
+        tracing.append(tracing_is_enabled())
+        return await save(self, config, checkpoint, metadata, new_versions)
+
+    monkeypatch.setattr(AsyncSqliteSaver, "aput", aput)
+    with tracing_context(enabled=True):
+        async with _open_runs(db, letters, FakeWriter()) as runs:
+            await runs.create(SAMPLE)
+    assert tracing == [False]

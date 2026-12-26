@@ -31,8 +31,8 @@ class FakeBA:
     def __init__(self) -> None:
         self.status = 200
         self.ads = {
-            REF: _ad(REF, "Vue 3 und TypeScript. Sehr gutes Englisch (C2)."),
-            OTHER_REF: _ad(OTHER_REF, "Wir suchen Verstärkung."),
+            REF: job_ad(REF, "Vue 3 und TypeScript. Sehr gutes Englisch (C2)."),
+            OTHER_REF: job_ad(OTHER_REF, "Wir suchen Verstärkung."),
         }
         hits = [json.loads(ad) for ad in self.ads.values()]
         self.found = json.dumps(
@@ -55,7 +55,7 @@ class FakeBA:
         return httpx.Response(self.status, content=self.ads[ref])
 
 
-def _ad(ref: str, text: str) -> bytes:
+def job_ad(ref: str, text: str) -> bytes:
     """An ad as the BA sends it."""
     ad = {
         "referenznummer": ref,

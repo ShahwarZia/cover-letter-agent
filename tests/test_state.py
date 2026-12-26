@@ -31,6 +31,7 @@ def test_a_new_state_holds_the_inputs_and_the_heading_as_plain_values() -> None:
         ({"action": "approve", "subject": ("Neu",)}, "approve takes no heading"),
         ({"action": "edit", "text": " \n"}, "edit needs a text or a heading"),
         ({"action": "edit", "text": "Text", "subject": ()}, "the subject is empty"),
+        ({"action": "edit", "subject": ("", " \n")}, "the subject is empty"),
         ({"action": "send_back"}, "send_back needs a text"),
         (
             {"action": "send_back", "text": "Text", "recipient": ()},
@@ -41,3 +42,14 @@ def test_a_new_state_holds_the_inputs_and_the_heading_as_plain_values() -> None:
 def test_the_parts_must_fit_the_action(answer: dict[str, object], message: str) -> None:
     with pytest.raises(ValidationError, match=message):
         Decision.model_validate(answer)
+
+
+def test_a_new_heading_loses_its_empty_lines() -> None:
+    """In the terminal, all below an empty line would count as the text."""
+    decision = Decision(
+        action="edit",
+        recipient=("Neu AG", "", " Neuer Weg 1\n\n53111 Bonn"),
+        subject=("Bewerbung als Entwickler", " "),
+    )
+    assert decision.recipient == ("Neu AG", "Neuer Weg 1", "53111 Bonn")
+    assert decision.subject == ("Bewerbung als Entwickler",)

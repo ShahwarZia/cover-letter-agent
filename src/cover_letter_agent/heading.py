@@ -76,7 +76,11 @@ def split_heading(letter: str) -> tuple[dict[str, tuple[str, ...]], str]:
     # its lines, "Betreff:" and its lines.
     _, *parts = re.split(f"^({RECIPIENT}|{SUBJECT})", top, flags=re.MULTILINE)
     heading = {
-        label: tuple(line.strip() for line in lines.splitlines() if line.strip())
-        for label, lines in batched(parts, 2, strict=True)
+        label: heading_lines(lines) for label, lines in batched(parts, 2, strict=True)
     }
     return heading, "".join(text)
+
+
+def heading_lines(text: str) -> tuple[str, ...]:
+    """The lines of one label. No line is empty, because that would end the heading."""
+    return tuple(line.strip() for line in text.splitlines() if line.strip())

@@ -56,14 +56,22 @@ def letter_pdf(letter: WholeLetter, signature: Path | None) -> bytes:
     return cast(bytes, _compile(letter, "pdf", signature))
 
 
+def letter_pictures(letter: WholeLetter, *, signed: bool) -> list[bytes]:
+    """The pages of the PDF as pictures (SVG). Raises ``ExportError``.
+
+    They never show a signature. With ``signed`` they leave space for one.
+    """
+    pictures = _compile(letter, "svg", BLANK if signed else None)
+    # Typst gives only several pages as a list.
+    return pictures if isinstance(pictures, list) else [cast(bytes, pictures)]
+
+
 def count_pages(letter: WholeLetter) -> int:
     """How many pages the PDF needs with a signature. Raises ``ExportError``.
 
-    Typst has no number for this. But as pictures it gives several pages as a list,
-    with one picture for each.
+    Typst has no number for this, but it gives one picture for each page.
     """
-    pictures = _compile(letter, "svg", signature=BLANK)
-    return len(pictures) if isinstance(pictures, list) else 1
+    return len(letter_pictures(letter, signed=True))
 
 
 def _compile(

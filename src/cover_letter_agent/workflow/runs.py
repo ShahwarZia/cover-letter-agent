@@ -1,23 +1,28 @@
-"""Saved runs: start, show, decide on, retry or discard one, and list the open ones."""
+"""Saved runs: create, start, show, decide on, retry or discard one, and list them."""
 
+import asyncio
 from collections.abc import AsyncGenerator, Callable, Iterable, Sequence
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Literal, cast
 from uuid import uuid4
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
-from langgraph.types import Command
+from langgraph.graph import START
+from langgraph.types import Command, StateSnapshot
 from langsmith import tracing_context
 
-from cover_letter_agent.export.pdf import ExportError
+from cover_letter_agent.events import Report
+from cover_letter_agent.export.pdf import ExportError, WholeLetter, letter_pictures
 from cover_letter_agent.export.signature import PickSignature
 from cover_letter_agent.heading import new_recipient
 from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.inputs.load import Inputs
-from cover_letter_agent.inputs.me import Contact
+from cover_letter_agent.inputs.me import Contact, Place
 from cover_letter_agent.workflow.graph import LetterGraph, build_graph
 from cover_letter_agent.workflow.state import (
     Answer,
@@ -26,16 +31,21 @@ from cover_letter_agent.workflow.state import (
     new_heading,
     new_state,
 )
-from cover_letter_agent.workflow.steps import MAX_FIXES, LetterSteps, Report
+from cover_letter_agent.workflow.steps import MAX_FIXES, LetterSteps
+from cover_letter_agent.writer.prompt import all_facts
 from cover_letter_agent.writer.types import Paragraph, PickWriter, WriterError
 
 # failed: a step ended with an error.
-# unfinished: no error, so it was stopped or killed, or it still runs in another window.
+# unfinished: no error, so it was stopped or killed, it is only saved and not written
+# yet, or it still runs in another window.
 type Status = Literal["waiting", "exported", "failed", "unfinished"]
 
 # Takes the inputs of a run and returns them as they are now. A function, so that
 # this file doesn't need to know where your files are.
 type Refresh = Callable[[Inputs], Inputs]
+
+# Marks one call of LetterRuns._run(). A task inherits it from the task that starts it.
+_CALL: ContextVar[object] = ContextVar("call")
 
 
 @dataclass(frozen=True)
@@ -43,7 +53,7 @@ class Letter:
     """A saved run: the current text and where it stands."""
 
     run_id: str
-    job: Job | None  # None: the run was killed before its first step
+    job: Job | None  # None: older code was killed before the first step of the run
     status: Status
     version: int
     text: str
@@ -69,6 +79,11 @@ class Letter:
         return self.status != "exported" and self.text != ""
 
     @property
+    def takes_retry(self) -> bool:
+        """A step failed or was stopped, so there is something left to do."""
+        return self.status in ("failed", "unfinished")
+
+    @property
     def has_address_from_ad(self) -> bool:
         """You haven't changed the company or its address yet, so you should check it.
 
@@ -77,6 +92,14 @@ class Letter:
         if self.job is None or not (self.job.street or self.job.city):
             return False
         return list(self.recipient) == new_recipient(self.job)
+
+
+@dataclass(frozen=True)
+class NamedFact:
+    """A fact that a paragraph names, so that you can compare the two in a review."""
+
+    text: str
+    place: Place | None  # None: your languages, or a run from before facts had one
 
 
 class UnknownRunError(Exception):
@@ -93,6 +116,15 @@ class NoDecisionError(Exception):
         else:
             reason = "has no letter yet, retry or discard it"
         super().__init__(f"run {letter.run_id!r} {reason}")
+
+
+class OutdatedError(Exception):
+    """The decision is about an older version, so you haven't seen the last one."""
+
+    def __init__(self, seen: int, letter: Letter) -> None:
+        super().__init__(
+            f"version {seen} is not the last one, version {letter.version} is"
+        )
 
 
 class NotReviewedError(Exception):
@@ -155,30 +187,44 @@ class LetterRuns:
         graph: LetterGraph,
         saver: AsyncSqliteSaver,
         pick_writer: PickWriter,
+        pick_signature: PickSignature,
         refresh: Refresh,
     ) -> None:
         self._graph = graph
         self._saver = saver
         self._pick_writer = pick_writer
+        self._pick_signature = pick_signature
         self._refresh = refresh
+
+    async def create(self, inputs: Inputs) -> Letter:
+        """Saves a new run and doesn't write its letter yet. ``retry`` does that.
+
+        So a letter that has to wait for others is not lost if the program stops. The
+        run saves a copy of ``inputs``. Each decision replaces it.
+        """
+        run_id = uuid4().hex[:12]
+        with tracing_context(enabled=False):
+            # as_node=START: LangGraph takes the values as the start of the run. So its
+            # next step is the draft.
+            await self._graph.aupdate_state(
+                _config(run_id), new_state(run_id, inputs), as_node=START
+            )
+        return await self.get(run_id)
 
     async def start(self, inputs: Inputs) -> Letter:
         """Drafts, checks and maybe corrects a new letter, up to its first review.
 
-        The run saves a copy of ``inputs``. Each decision replaces it.
         Raises ``StepError``. The run is saved then too, so it can be retried.
         """
-        run_id = uuid4().hex[:12]
-        return await self._run(run_id, new_state(run_id, inputs))
+        letter = await self.create(inputs)
+        return await self._run(letter.run_id, None)
 
     async def get(self, run_id: str) -> Letter:
         """Raises ``UnknownRunError``."""
-        snapshot = await self._graph.aget_state(_config(run_id))
-        if snapshot.created_at is None:
-            raise UnknownRunError(run_id)
-        # The first save of a run holds no values yet. If the process is killed
-        # right after it, that is all there is. And a run saved by older code
-        # lacks the fields that came later.
+        snapshot = await self._last_save(run_id)
+        # A run saved by older code lacks the fields that came later. And its first
+        # save had no values at all. If the process was killed right after that, there
+        # is nothing else.
         values = cast(LetterState, snapshot.values)
         inputs = values.get("inputs")
         job = Job.model_validate(inputs["job"]) if inputs else None
@@ -214,12 +260,77 @@ class LetterRuns:
             failed_step=failed_steps[0] if status == "failed" else "",
         )
 
-    async def decide(self, run_id: str, decision: Decision) -> Letter:
+    async def facts(self, letter: Letter) -> dict[str, NamedFact]:
+        """The facts that the paragraphs of ``letter`` name, by their ID.
+
+        From the run's own copy, because the check has compared the letter with these.
+        Your ``me.toml`` can hold others by now. An ID that no fact has is missing here,
+        and the check has reported it.
+
+        Not in ``get()``: that one also makes the list. It must not need your profile
+        and your facts, or one run that newer code can't read would hide all others.
+
+        Raises ``UnknownRunError``.
+        """
+        if not letter.paragraphs:
+            return {}
+        inputs = await self._saved_inputs(letter.run_id)
+        texts = all_facts(inputs.me.facts, inputs.profile.languages)
+        named = {fact_id for part in letter.paragraphs for fact_id in part.facts}
+        return {
+            fact_id: NamedFact(text, inputs.me.places.get(fact_id))
+            for fact_id, text in texts.items()
+            if fact_id in named
+        }
+
+    async def pages(self, letter: Letter, *, fresh: bool) -> list[bytes]:
+        """What an approval would export now, as one picture (SVG) for each page.
+
+        Without your signature: only its space is there. There are no pictures before
+        the first text, and none after the export. They would have today's date then,
+        and there is the PDF.
+
+        With ``fresh`` your files are loaded again, as an approval does it. Otherwise
+        the contact details are the ones in the run, so a mistake in ``me.toml`` or in
+        your profile doesn't matter.
+
+        Raises ``UnknownRunError``, ``ExportError`` if the signature can't be used, and
+        with ``fresh`` the errors of ``refresh``.
+        """
+        if not letter.takes_decision:
+            return []
+        inputs = await self._saved_inputs(letter.run_id)
+        if fresh:
+            inputs = self._refresh(inputs)
+        whole = WholeLetter(
+            contact=inputs.me.contact,
+            recipient=letter.recipient,
+            subject=letter.subject,
+            text=letter.text,
+            day=date.today(),
+        )
+        signature = self._pick_signature(inputs.job)
+        return letter_pictures(whole, signed=signature is not None)
+
+    async def decide(
+        self,
+        run_id: str,
+        decision: Decision,
+        *,
+        version: int | None = None,
+        write: bool = True,
+    ) -> Letter:
         """Raises ``UnknownRunError``, ``NoDecisionError`` or ``StepError``.
 
         The check has to come first, because LangGraph raises no error here: it
         starts an unknown run from the top and ignores the answer to a finished
         one.
+
+        ``version`` is the one that you have seen, if the caller knows it. If it isn't
+        the last one any more, this raises ``OutdatedError``.
+
+        With ``write=False``, a send back only saves your comment, and ``retry`` writes
+        the new letter. The other two decisions never write one.
 
         The run goes on with fresh inputs. If ``refresh`` raises an error, it
         passes through, and nothing is saved: the run is as it was. The same goes
@@ -233,7 +344,9 @@ class LetterRuns:
         letter = await self.get(run_id)
         if not letter.takes_decision:
             raise NoDecisionError(letter)
-        snapshot = await self._graph.aget_state(_config(run_id))
+        if version is not None and version != letter.version:
+            raise OutdatedError(version, letter)
+        snapshot = await self._last_save(run_id)
         state = cast(LetterState, snapshot.values)
         saved = Inputs.model_validate(state["inputs"])
         inputs = self._refresh(saved)
@@ -249,9 +362,12 @@ class LetterRuns:
         if letter.status != "waiting" or unseen_heading:
             letter = await self._back_to_review(run_id, state)
             unseen_letter = letter.version > letter.decided
+            # Also if you name its version. The run may have stopped before the check,
+            # and then nothing has shown you the problems of this letter.
             if decision.action == "approve" and (unseen_letter or unseen_heading):
                 raise NotReviewedError(letter)
-        return await self._run(run_id, Command(resume=answer.model_dump(mode="json")))
+        resume: Command[str] = Command(resume=answer.model_dump(mode="json"))
+        return await self._run(run_id, resume, write=write)
 
     async def retry(self, run_id: str) -> Letter:
         """Goes on at the step that failed or was stopped. Earlier steps don't rerun.
@@ -266,9 +382,9 @@ class LetterRuns:
         yet. The run then waits for its review.
         """
         letter = await self.get(run_id)
-        if letter.status not in ("failed", "unfinished"):
+        if not letter.takes_retry:
             raise NothingToRetryError(letter)
-        snapshot = await self._graph.aget_state(_config(run_id))
+        snapshot = await self._last_save(run_id)
         state = cast(LetterState, snapshot.values)
         if "export" in snapshot.next and _lacks_heading(state):
             raise NotReviewedError(await self._back_to_review(run_id, state))
@@ -291,20 +407,47 @@ class LetterRuns:
         # A delete alone leaves the letter and the contact details readable in
         # the file. VACUUM writes the file anew, without them. PRAGMA
         # secure_delete is not enough: SQLite leaves old copies of rows that it
-        # moved. The lock, because VACUUM fails while another query runs.
-        async with self._saver.lock, self._saver.conn.execute("VACUUM"):
+        # moved.
+        # At first the new file is only in runs.db-wal, next to the old one. SQLite
+        # puts it into runs.db when the last program closes the file, and the server
+        # keeps it open for hours. The checkpoint does it at once.
+        # The lock, because both fail while another query runs.
+        async with (
+            self._saver.lock,
+            self._saver.conn.executescript("VACUUM; PRAGMA wal_checkpoint(TRUNCATE)"),
+        ):
             pass
 
-    async def pending(self) -> list[Letter]:
-        """The runs that are not exported yet, the last changed first."""
+    async def all(self) -> list[Letter]:
+        """Every run, also the exported ones, the last changed first."""
         # Read all IDs before the first get(): alist() holds the saver's lock
         # until it is done. It yields every save of a run, the newest first.
         saved_ids = [
             saved.config["configurable"]["thread_id"]
             async for saved in self._saver.alist(None)
         ]
-        letters = [await self.get(run_id) for run_id in dict.fromkeys(saved_ids)]
-        return [letter for letter in letters if letter.status != "exported"]
+        letters = []
+        for run_id in dict.fromkeys(saved_ids):
+            # Unknown: another window has deleted this run since we read its ID.
+            with suppress(UnknownRunError):
+                letters.append(await self.get(run_id))
+        return letters
+
+    async def pending(self) -> list[Letter]:
+        """The runs that are not exported yet, the last changed first."""
+        return [letter for letter in await self.all() if letter.status != "exported"]
+
+    async def _last_save(self, run_id: str) -> StateSnapshot:
+        """Raises ``UnknownRunError``. LangGraph only returns an empty snapshot then."""
+        snapshot = await self._graph.aget_state(_config(run_id))
+        if snapshot.created_at is None:
+            raise UnknownRunError(run_id)
+        return snapshot
+
+    async def _saved_inputs(self, run_id: str) -> Inputs:
+        """The run's own copy. Raises ``UnknownRunError``."""
+        state = cast(LetterState, (await self._last_save(run_id)).values)
+        return Inputs.model_validate(state["inputs"])
 
     async def _back_to_review(self, run_id: str, state: LetterState) -> Letter:
         """Lets a run wait at its review again, with the last letter.
@@ -338,22 +481,53 @@ class LetterRuns:
         return await self._run(run_id, None)
 
     async def _run(
-        self, run_id: str, value: LetterState | Command[str] | None
+        self, run_id: str, value: Command[str] | None, *, write: bool = True
     ) -> Letter:
         """Runs the steps up to the next review or the end.
+
+        With ``write=False`` it ends before a new draft. All that came before is saved
+        then, so a later call goes on with the draft.
 
         Raises ``StepError`` for the errors that a step announces. Any other
         exception is a bug and passes through with its traceback.
 
+        If this is cancelled, it still waits until all is saved. Otherwise a save could
+        come after a ``discard`` and bring the deleted run back.
+
         The only place that calls ``ainvoke``. With tracing on, LangGraph would
         send the letter to LangSmith.
         """
+        call = object()
+        _CALL.set(call)
         try:
             with tracing_context(enabled=False):
-                await self._graph.ainvoke(value, _config(run_id), version="v2")
+                await self._graph.ainvoke(
+                    value,
+                    _config(run_id),
+                    version="v2",
+                    interrupt_before=None if write else ["draft"],
+                )
         except (WriterError, ExportError) as exc:
             raise StepError(str(exc), await self.get(run_id)) from exc
+        except asyncio.CancelledError:
+            await _until_all_is_saved(call)
+            raise
         return await self.get(run_id)
+
+
+async def _until_all_is_saved(call: object) -> None:
+    """Waits for the saves that a cancelled call of ``_run`` has left behind.
+
+    LangGraph saves in tasks of its own. It waits for them at its end, but not if it is
+    cancelled there. Only their context still says to which call they belong.
+    """
+    saves = [
+        task
+        for task in asyncio.all_tasks()
+        if task.get_context().get(_CALL) is call and task is not asyncio.current_task()
+    ]
+    if saves:
+        await asyncio.wait(saves)
 
 
 def _lacks_heading(state: LetterState) -> bool:
@@ -381,7 +555,7 @@ async def open_runs(
 ) -> AsyncGenerator[LetterRuns]:
     """Opens the file with the saved runs. A missing file is created.
 
-    ``report`` gets some lines when the writer has to correct a letter. Raises
+    ``report`` gets an event when the writer has to correct a letter. Raises
     ``DataFolderError``.
     """
     try:
@@ -390,7 +564,9 @@ async def open_runs(
         raise DataFolderError(str(exc)) from exc
     async with AsyncSqliteSaver.from_conn_string(str(db)) as saver:
         steps = LetterSteps(pick_writer, pick_signature, letters, report)
-        yield LetterRuns(build_graph(steps, saver), saver, pick_writer, refresh)
+        yield LetterRuns(
+            build_graph(steps, saver), saver, pick_writer, pick_signature, refresh
+        )
 
 
 def _config(run_id: str) -> RunnableConfig:

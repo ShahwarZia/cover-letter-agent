@@ -13,7 +13,24 @@ from job_match_mcp.find import JobBoardDownError, NoPlaceError
 from jobsuche_client import JobsucheError
 from pydantic import BaseModel
 
+from cover_letter_agent.export.pdf import ExportError
+from cover_letter_agent.inputs.job import JobBoardError, JobError, JobGoneError
+from cover_letter_agent.inputs.me import MeError
+from cover_letter_agent.llm.settings import SettingsError
+from cover_letter_agent.workflow.runs import (
+    ContactDetailsError,
+    NoDecisionError,
+    NothingToRetryError,
+    NotReviewedError,
+    OutdatedError,
+    StepError,
+    UnknownRunError,
+)
+
 BOARD_DOWN = "the job board gave no usable answer"
+JOB_GONE = "there is no such job ad, or it is gone"
+NO_SETTINGS = "the settings for the model can't be used, the terminal says why"
+NO_PDF = "the PDF can't be made, the terminal says why"
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +41,25 @@ class Problem(BaseModel):
     """Why the request failed, without any of your data."""
 
     detail: str  # also without a path, a URL or a text from an ad
+
+
+class BeingWrittenError(Exception):
+    """The letter waits in the queue or is being written.
+
+    So it takes no decision and no retry now. ``LetterRuns`` doesn't know this error,
+    because only the API has a queue.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("this letter is still being written")
+
+
+class NoFileError(Exception):
+    """The letter isn't exported yet, or somebody has deleted its PDF."""
+
+
+class NoPageError(Exception):
+    """The letter has fewer pages, isn't written yet or is exported already."""
 
 
 def add_error_handlers(app: FastAPI) -> None:
@@ -48,8 +84,74 @@ def add_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(JobsucheError)
     async def no_ad(_: Request, exc: JobsucheError) -> JSONResponse:
         if exc.status_code == 404:
-            return _answer(404, "there is no such job ad, or it is gone")
+            return _answer(404, JOB_GONE)
         return _answer(502, BOARD_DOWN)
+
+    # The next three are for the ad of a new letter. FastAPI takes the handler of the
+    # closest class, so JobError gets only what the first two leave over.
+    @app.exception_handler(JobGoneError)
+    async def job_is_gone(_: Request, exc: JobGoneError) -> JSONResponse:
+        return _answer(404, JOB_GONE)
+
+    @app.exception_handler(JobBoardError)
+    async def no_answer_for_a_job(_: Request, exc: JobBoardError) -> JSONResponse:
+        return _answer(502, BOARD_DOWN)
+
+    @app.exception_handler(JobError)
+    async def no_text(_: Request, exc: JobError) -> JSONResponse:
+        return _answer(409, "this job ad has no text, so no letter can answer it")
+
+    # The text of the next three holds a path, so only the terminal gets it.
+    # This one is only for a picture. A failed export is a StepError.
+    @app.exception_handler(ExportError)
+    async def no_picture(_: Request, exc: ExportError) -> JSONResponse:
+        logger.warning("%s", exc)
+        return _answer(409, NO_PDF)
+
+    @app.exception_handler(MeError)
+    async def no_facts(_: Request, exc: MeError) -> JSONResponse:
+        logger.warning("%s", exc)
+        return _answer(409, "your me.toml can't be used, the terminal says why")
+
+    @app.exception_handler(SettingsError)
+    async def no_settings(_: Request, exc: SettingsError) -> JSONResponse:
+        logger.warning("%s", exc)
+        return _answer(409, NO_SETTINGS)
+
+    @app.exception_handler(UnknownRunError)
+    async def no_letter(_: Request, exc: UnknownRunError) -> JSONResponse:
+        return _answer(404, "there is no such letter")
+
+    @app.exception_handler(NoFileError)
+    async def no_file(_: Request, exc: NoFileError) -> JSONResponse:
+        return _answer(404, "there is no PDF of this letter")
+
+    @app.exception_handler(NoPageError)
+    async def no_page(_: Request, exc: NoPageError) -> JSONResponse:
+        return _answer(404, "this letter has no such page")
+
+    # The page can show the texts of these as they are. They name a run, a version or a
+    # field like "phone", and never a value from your files.
+    @app.exception_handler(BeingWrittenError)
+    @app.exception_handler(ContactDetailsError)
+    @app.exception_handler(NoDecisionError)
+    @app.exception_handler(NothingToRetryError)
+    @app.exception_handler(NotReviewedError)
+    @app.exception_handler(OutdatedError)
+    async def not_possible_now(_: Request, exc: Exception) -> JSONResponse:
+        return _answer(409, str(exc))
+
+
+def why_it_failed(exc: StepError | SettingsError) -> str:
+    """Why a letter has failed, as the web app may show it.
+
+    The text of a failed export and of a wrong setting can hold a path. So only the
+    terminal gets that one.
+    """
+    if isinstance(exc, StepError) and exc.letter.failed_step != "export":
+        return str(exc)
+    logger.warning("%s", exc)
+    return NO_PDF if isinstance(exc, StepError) else NO_SETTINGS
 
 
 def _answer(status: int, detail: str) -> JSONResponse:

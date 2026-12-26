@@ -1,12 +1,13 @@
 """The steps of a run. ``graph.py`` puts them in order."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 
 from langgraph.types import interrupt
 
 from cover_letter_agent.claims.compare import false_claims
+from cover_letter_agent.events import Corrects, NotCorrected, Report
 from cover_letter_agent.export.pdf import (
     ExportError,
     WholeLetter,
@@ -28,9 +29,6 @@ from cover_letter_agent.writer.types import (
 )
 
 MAX_FIXES = 1  # more would cost more requests, and you review the letter anyway
-
-# Gets a line for you while a step runs.
-type Report = Callable[[str], None]
 
 
 class LetterSteps:
@@ -82,10 +80,8 @@ class LetterSteps:
         If it can't, the letter stays, and you review it with its problems. A failed
         run would be worse, because there is a letter to decide on.
         """
-        version = f"version {state['version']}"
-        self._report(f"the check found problems in {version}, now correcting them:")
-        for problem in state["problems"]:
-            self._report(f"  {problem}")
+        version = state["version"]
+        self._report(Corrects(version, tuple(state["problems"])))
         written: LetterState = {}
         try:
             written = await self._write(
@@ -94,7 +90,7 @@ class LetterSteps:
                 problems=state["problems"],
             )
         except WriterError as exc:
-            self._report(f"{version} stays as it is: {exc}")
+            self._report(NotCorrected(version, str(exc)))
         return written | {"fixes": state.get("fixes", 0) + 1}
 
     async def review(self, state: LetterState) -> LetterState:

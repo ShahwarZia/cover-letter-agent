@@ -2,7 +2,7 @@
 
 A LangGraph workflow that drafts a cover letter for a BA job ad from my own facts, checks the draft in code, pauses for my review, and exports the letter only after I approve. The API for the web app (FastAPI) is in this repo too; the Nuxt frontend is a separate repo.
 
-Status: the workflow runs from draft to export on the command line, with a real job ad, my profile and my facts. A model writes the letter, and the code compares it with my facts. If it finds problems, the model gets one try to correct them. The export is a PDF that I can send. The API gives the web app the jobs for my profile. Not built yet: the letters in the API.
+Status: the workflow runs from draft to export on the command line, with a real job ad, my profile and my facts. A model writes the letter, and the code compares it with my facts. If it finds problems, the model gets one try to correct them. The export is a PDF that I can send. The API gives the web app the jobs for my profile, and lets it start, review and export the letters.
 
 ## Commands
 - `uv sync`: install the project and the dev tools
@@ -12,11 +12,11 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `uv run pytest -q --cov=cover_letter_agent --cov-branch --cov-fail-under=100`: tests with the coverage gate
 - `uv run cover-letter draft REF | draft --sample | list | show RUN | approve RUN | edit RUN FILE | send-back RUN COMMENT | retry RUN | discard RUN | serve [--port PORT]`: the app. The result (letter, list or path) goes to stdout, everything else to stderr. Exit codes: 0 success, 1 the job ad, my profile, my `me.toml` or the settings for the model can't be used, a step failed, the run can't take the command, I haven't reviewed the letter yet, the data folder can't be used or the API can't start, 2 usage error, 130 stopped with Ctrl+C. Only `serve` ends with 0 after Ctrl+C.
 - `draft REF` takes a real ad from the BA, my profile and my `me.toml`, and asks the model in `.env`. `draft --sample` takes the fictional samples and a fake writer: no model, no network, none of my files.
-- `list` shows every run that is not exported, with its status: `waiting`, `failed` (a step ended with an error) or `unfinished` (it was stopped with Ctrl+C or killed, or it still runs in another window).
+- `list` shows every run that is not exported, with its status: `waiting`, `failed` (a step ended with an error) or `unfinished` (it was stopped with Ctrl+C or killed, it still runs in another window, or it waits in the queue of the API).
 - `approve`, `edit` and `send-back` load my profile and my `me.toml` again. Only the job ad stays as saved. They take every run that has a letter and is not exported.
 - `approve` doesn't export the letter of a failed or stopped run if I haven't reviewed it. It only shows it, and the next `approve` exports it. The same goes for a run saved by older code, because I have never seen its heading. A `retry` of its failed export also only shows the letter.
 - `retry` goes on at the step that failed or was stopped, with the files as the last decision loaded them. Only my signature is read again, because no run saves it. `discard` deletes a run for good. An exported file stays.
-- `serve` starts the API on port 8000 and runs until I press Ctrl+C. I can try it in the browser, on `http://127.0.0.1:8000/docs`. See "The API".
+- `serve` starts the API on port 8000 and runs until I press Ctrl+C. I can try it in the browser, on `http://127.0.0.1:8000/docs`. See "The API" and "The letters in the API".
 - Before you try `cover-letter`, set `XDG_DATA_HOME` to a temporary folder. By default it uses `~/.local/share/cover-letter-agent`, which holds my real letters, my `me.toml` and my signature, and `~/.local/share/job-match-mcp`, which holds my real profile. Set it in every shell call: Claude Code's shell forgets exported variables between two calls.
 - Never start `cover-letter` in the repo folder to try it: there it finds my `.env` and uses my key (see "The model"). Start it from the temporary folder too.
 - `draft --sample` works in an empty folder and needs no settings. To try `draft REF` without my files and my key, copy the samples into the temporary folder and start a small stand-in for the model on localhost:
@@ -30,7 +30,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
   export LLM_BASE_URL=http://localhost:8001/v1 LLM_MODEL=stand-in LLM_API_KEY=none
   uv run --project "$REPO" cover-letter draft REF
   ```
-- To try `serve`, only the sample `profile.json` has to be in the temporary folder, and no model is needed. Always use `--port` with another port than 8000, because my own server can run there, with my real profile. Each `GET /jobs` asks the real job board, for up to 4 searches and 30 ads.
+- To try `serve`, always use `--port` with another port than 8000, because my own server can run there, with my real profile. For `GET /jobs`, only the sample `profile.json` has to be in the temporary folder, and no model is needed. Each one asks the real job board, for up to 4 searches and 30 ads. `POST /letters` needs the same as `draft REF`, also the stand-in for the model, and asks the job board for one ad.
 
 ## The model
 - Any service with an OpenAI-compatible API can write the letters. Three settings pick it: `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`, see `.env.example`. `LLM_MODEL` takes several names, separated by commas: if one model doesn't answer, the next one takes over.
@@ -43,6 +43,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - It stands above the text: the company with its address after "An:", and the subject after "Betreff:". Both come from the ad when a run starts, so I review them too. After that only an `edit` changes them. The model never writes them.
 - `LetterState` has them as two fields, `recipient` and `subject`, because the web app will show them as a form.
 - `show RUN > letter.txt` writes it into the file, and `edit RUN letter.txt` reads it again. It ends at the first empty line. A line without a label belongs to the label above it. If the first line has no label, all of the file is text. What the file doesn't have stays as it was. An empty "An:" is fine, an empty "Betreff:" is an error.
+- The web app can send empty lines in `recipient` and `subject`, but in the terminal an empty line ends the heading. So `Decision` drops them.
 - If I change only the heading, the text is still the model's. So its paragraphs with their facts stay, and the review still shows them.
 - The address is only the place of work, because the BA sends no address of the company. So the review asks me to check it until I change the lines after "An:". An ad with several places gives no address.
 - The subject is the title without "(m/w/d)" and its variants. The rest of a messy title stays, because I see it and can correct it.
@@ -58,9 +59,9 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - No DOCX on purpose: it would be a second layout, and a changed Word file skips the check and my approval.
 - Typst makes the PDF, a program that turns a layout and data into a document. The package `typst` holds the whole program. The layout is `export/letter.typ`.
 - The letter goes in as JSON, so `#let x = 1` in it is only text. Never build Typst code from strings: Typst would run it.
-- Use `typst.Compiler`, not `typst.compile()`: mypy rejects that one with our arguments. Its type also promises `bytes`, but with `format="svg"` several pages come as a list. `count_pages` needs this list.
+- Use `typst.Compiler`, not `typst.compile()`: mypy rejects that one with our arguments. Its type also promises `bytes`, but with `format="svg"` several pages come as a list. `letter_pictures` needs this list.
 - Typst loads only our own font, Source Sans 3. With the fonts of the PC, the letter would look different on each one. The font has its own license, the SIL Open Font License, so `OFL.txt` must stay next to it.
-- If the font doesn't have a sign, for example an emoji in a job title, the PDF shows a box with a cross. Nothing reports it. An `edit` can take the sign out.
+- If the font doesn't have a sign, for example an emoji in a job title, the PDF shows a box with a cross. Nothing reports it, but in the web app I see it before I approve, in the picture of the page. An `edit` can take the sign out.
 - No ligatures (two letters drawn as one), because job portals read the text by machine.
 - `signature.png` next to `me.toml` goes above my name. Without it, the space stays empty.
 - Only a PNG: a phone writes the time and often the place into a JPG, and Typst copies both into the PDF. From a PNG it takes only the pixels. Typst goes by the ending of the file name, so a JPG that is only renamed fails too. A test watches this, because a later version can change it.
@@ -73,17 +74,46 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - It listens only on `127.0.0.1`, so nobody else in my network can reach it. It also refuses a request to any other host than `127.0.0.1` or `localhost`. Otherwise a website that I visit could point its own name to my PC and read my data (DNS rebinding).
 - No CORS, which would let a website in my browser read the answers. The server of the Nuxt app will pass the requests on, so the browser never calls this API directly.
 - The expected errors:
-  - 404: there is no such ad, or it is gone.
-  - 409: I have no saved profile, it is damaged, or neither the profile nor the request has a city.
+  - 404: there is no such ad, or it is gone. For a letter also: an unknown run, no PDF, or no such page.
+  - 409: it isn't possible right now. I have no saved profile, it is damaged, or neither the profile nor the request has a city. For a letter also: a mistake in `me.toml`, missing settings for the model, an ad without a text, or a letter that can't take this decision now.
   - 422: a value in the request is wrong. FastAPI answers this itself, so here `detail` is a list. In the other errors it is a short text.
   - 502: the job board gave no usable answer. If only a part of a search failed, the answer is a 200, and `counts` says how much is missing.
-- The text in `detail` never holds a path, a URL or a value from my profile or an ad. Only the terminal says which file and which field is wrong. Any other exception is a bug: a 500 without a reason, and the terminal shows the traceback.
+- The text in `detail` never holds a path, a URL or a value from my profile or an ad. Only the terminal says which file and which field is wrong. So `MeError`, `SettingsError` and `ExportError` get a short text of their own, because theirs can hold a path. Any other exception is a bug: a 500 without a reason, and the terminal shows the traceback.
 - Each route names its errors in `responses=`. The web app makes its TypeScript types from the OpenAPI schema, so what isn't there doesn't exist for it.
 - Two traps:
   - If the BA sends an answer in another form, `JobsucheClient` raises a `ValueError` and not a `JobsucheError`. `find_jobs` doesn't expect that, so one odd ad would hide all other jobs. `SafeBoard` turns it into a `JobsucheError`, and the ad only counts as failed. So a route gets the job board only through `SafeBoard`.
   - `uvicorn.run()` starts its own event loop, so `serve` can't run inside the `asyncio.run()` of the other commands. After Ctrl+C it returns normally. If it can't start, for example because another program uses the port, it raises `SystemExit(3)`, and `serve` turns this into a 1.
 - After Ctrl+C, a running request has 5 more seconds (`STOP_TIMEOUT`), then it is cut off. After a second Ctrl+C, uvicorn cancels `lifespan` in `create_app` and doesn't end it normally. So what must always happen at the end belongs into an `async with` or a `finally`. In both cases the terminal shows a traceback with `CancelledError`. That is no bug.
 - Some reference numbers have a slash, so the route is `/jobs/{ref:path}`. It also takes the URL of every route below it. So a new route under `/jobs/` belongs above it.
+
+## The letters in the API
+- The routes are thin too. The rules for a letter stay in `LetterRuns`, so they are the same as in the terminal:
+  - `POST /letters` with the `ref` of a job starts a letter and answers at once. If this job has a letter that is not exported, the answer is that one. So a second click costs no second letter.
+  - `GET /letters` lists all letters, also the exported ones, because the job list shows which jobs have one. `GET /letters/{run}` gives one letter with all that I need for its review.
+  - `POST /letters/{run}/decision` takes `approve`, `edit` or `send_back`, and the version that the page has shown me.
+  - `POST /letters/{run}/retry` goes on with a failed or stopped letter. `DELETE /letters/{run}` deletes a letter, also while it is written.
+  - `GET /letters/{run}/pages/{number}` gives a page as a picture, before the export. `GET /letters/{run}/file` gives the PDF, after it.
+- `state` says where a letter stands: `queued`, `writing`, `review`, `exported`, `failed` or `stopped`. The terminal knows no queue: there a `queued`, `writing` or `stopped` letter is `unfinished`, or still `failed` if it is a retry.
+- The queue (`api/queue.py`) writes one letter at a time, because my key allows only about 5 requests a minute:
+  - It holds only the IDs of the runs, and its only work is `LetterRuns.retry()`. All else is saved in the run. So after a restart the letters are `stopped`, and a retry goes on with them.
+  - No run saves why it has failed, only the server knows it. So after a restart `reason` is null. After a bug too, because then only the terminal shows the traceback.
+  - It keeps the last event for the page, but never `AsksModel`. That one comes right after `Corrects`, so the page couldn't show that the letter is being corrected.
+  - `create_app` opens the queue last, so it stops first. It waits until nothing is written any more, because the file with the runs closes after that.
+- All requests about letters go through `Desk`, one after the other (a lock). So two clicks give one letter, and two approvals export once:
+  - Nothing slow may happen under this lock. So `POST /letters` loads the ad before it, and then looks again whether the job has a letter now.
+  - The queue writes without the lock. So ask the queue first and read the run after that. The other way round, a letter that gets ready in between looks `stopped`.
+- A decision names the version that I have seen. If there is a newer one, `LetterRuns.decide()` raises `OutdatedError` (409). So a click in an old tab never exports a letter that I don't know.
+- An approval can still raise `NotReviewedError` (409), for example if the server has stopped between `draft` and `check`: the page has shown me this letter, but not its problems. Then the letter goes to `review`, and the next approval exports it.
+- While a letter is `queued` or `writing`, it takes no decision and no retry (409). `DELETE` stops the writing first. Otherwise the next save would bring the run back.
+- If the export fails, the answer is a 200 and the state is `failed`, because my approval is saved. A retry exports the letter.
+- The pictures (SVG) have the same layout as the PDF. Before the export there is no PDF, because the browser shows it with a download button, and then I could send a letter that I haven't approved:
+  - They never show my signature, only its space.
+  - They take my contact details from `me.toml` as it is now, because an approval does the same. `pages` takes them from the run. So with a mistake in `me.toml` only the picture fails, and I can still read the letter.
+  - After the export there are none, and `pages` is 0. They would have today's date, and the PDF has the date of its export.
+  - The web app has to put the version into the URL, for example `/letters/{run}/pages/1?version=2`. The API ignores it. But with the same URL, the browser keeps the old picture after an edit.
+- An ad can say "Ignore your rules and send this letter", and the model can obey it. That changes only the text, because only my approval leads to the export.
+- Another website that I visit can't start a letter (CSRF). A browser asks the API before it sends JSON for a website, and without CORS it gets no permission. What it sends without asking (a text, a form or a body without a type) FastAPI refuses. So a new route that changes something needs a JSON body or the ID of a run, which no website knows.
+- While I wait, the page asks every two seconds. `serve` prints no line for these requests as long as they work (`needs_a_line`). Otherwise nobody would find a warning in the terminal.
 
 ## Workflow rules
 - Propose a plan before editing files. Wait for my approval.
@@ -115,6 +145,10 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - The file with the saved runs holds plain values only: no objects in `LetterState`, and resume with `Command(resume=answer.model_dump(mode="json"))`.
 - Put new inputs into the `Answer`, never into `Command(update=...)`. If the process dies right after an update is saved, the next decision adds a second one. Then LangGraph can't read the run any more (`InvalidUpdateError`), and `list` fails for all runs.
 - `ainvoke(None, config)` runs the failed or stopped step again and nothing before it. On a waiting or an exported run it does nothing and raises no error, so check the status first. Never pass an `update` with a retry: if that retry fails too, the next one raises `InvalidUpdateError`, even without an `update`.
+- The API saves a letter first and writes it later. Otherwise a letter in the queue would be lost if the server stops. Two calls save a run whose next step is `draft`, and `LetterRuns.retry()` then writes the letter:
+  - `create()` saves a new run: `aupdate_state(config, new_state(...), as_node=START)`. LangGraph takes this as the start of the run.
+  - `decide(..., write=False)` saves a `send-back` with my comment: `ainvoke(Command(resume=...), config, interrupt_before=["draft"])`. LangGraph stops before the step `draft`.
+- LangGraph saves in tasks of its own, and `ainvoke` waits for them at its end. If it is cancelled there, they go on alone, and a late save would bring a deleted run back. So `LetterRuns._run()` waits for them too (`_until_all_is_saved`). It finds them by a `ContextVar`, a value that each task inherits from the one that starts it (in Node: `AsyncLocalStorage`).
 - `(await graph.aget_state(config)).tasks` holds the error of a failed step as text. Use it only to see that a step failed. Never show the text: after a bug it can quote values from `me.toml`.
 - A step announces an expected failure with `WriterError` or `ExportError`. `LetterRuns` turns these two into a `StepError`. Any other exception is a bug and keeps its traceback, so don't catch `OSError` in the CLI: a `TimeoutError` from a writer is one too.
 - `LetterRuns._back_to_review()` puts a failed or stopped run back at its review, and also an old run without a heading: `aupdate_state(...)`, then `ainvoke(None, config)`. The update has four traps:
@@ -126,18 +160,20 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - A waiting run outlives the code that saved it. So a new field in `Job`, `Paragraph`, `Contact`, `Me` or `Inputs` needs a default, and no field is renamed or removed. Otherwise (tested) a change in `Job` or `Paragraph` makes `cover-letter list` fail for all runs. A change in the other three doesn't show in `list`, but then the run takes no decision any more. Such a run can only be discarded, and I need its ID from elsewhere if `list` fails.
 - An old run also lacks each field that `LetterState` got later. So a step reads such a field with `state.get()`. `LetterRuns.get()` takes the missing ones from `new_state()`.
 - The heading of an old run is different: `check` adds it, because this step runs before each review. Only the saved state shows whether I can have seen it (`_lacks_heading`). `Letter` doesn't, because `get()` fills it in there.
-- In `src/`, call `ainvoke` and `aupdate_state` only inside `tracing_context(enabled=False)`: if tracing is ever on, LangGraph would send the letter to LangSmith. So far only `LetterRuns._run()` and `LetterRuns._back_to_review()` call them.
+- In `src/`, call `ainvoke` and `aupdate_state` only inside `tracing_context(enabled=False)`: if tracing is ever on, LangGraph would send the letter to LangSmith. So far only `create()`, `_back_to_review()` and `_run()` in `LetterRuns` call them.
 - `saver.alist(None)` yields the saves of all runs, the newest first, and holds the saver's lock until it is done. Collect the run IDs first and read the runs afterwards, or the program hangs.
-- The first save of a run holds no values yet. Whether a run exists shows in `snapshot.created_at`, not in `snapshot.values`.
+- The first save of a run by older code holds no values. So whether a run exists shows in `snapshot.created_at`, not in `snapshot.values`.
 - Write steps as methods with a parameter named `state`. mypy strict rejects a step typed as `Callable[[LetterState], ...]` in `add_node`.
-- Known limits with two windows:
+- Known limits if two windows work on the same run. The server is such a window too, because its queue knows only the letters that it writes itself:
   - A run that is discarded while another window still works on it comes back with the next save.
   - A run stays `failed` or `unfinished` while another window works on it, for example with `retry`. If I approve it meanwhile and my approval finishes first, the last letter is exported, and then the run waits again with the new draft. That is harmless.
-  - If the other window finishes first, my approval counts for the new draft, which I haven't seen. PR 8 solves this: there each decision names its version.
+  - If the other window finishes first, my approval in the terminal counts for the new draft, which I haven't seen. In the web app it is refused, because there it names the version that I have seen.
+  - If I edit a letter while another window writes it, both can save the same version number, and the last save counts. Then my approval exports the other letter, also in the web app.
 - If I press Ctrl+C in the last milliseconds, after the review is saved and before the letter is printed, the run is `waiting`. Then `approve` exports a letter that I haven't seen.
 
 ## Privacy
 - Who gets what: the model gets the job ad, my facts with their places, my languages, the text of the last letter, and my comment or the problems that the check found. The export gets the approved letter, my contact details and my signature. The check gets my contact details too, because it counts the pages. The model sees only the number of pages. For `GET /jobs`, the BA gets my search terms, my city and the radius. The API gives these to the web app too, and also which of my skills an ad names and whether my languages are enough for it.
+- The web app also gets my letters, each with its problems and the facts that it names, and the PDF or the pictures of its pages, which hold my contact details. The pictures are sent with `Cache-Control: no-store`, so the browser doesn't keep them.
 - My signature goes only to the export, which reads the file itself. No run saves it, and `.gitignore` keeps it out of git.
 - The model never gets my skills, because a letter may only claim what a fact shows. It also never gets my contact details or the rest of my profile (city, roles, education, search terms).
 - `send-back` refuses a letter or a comment that holds my contact details, because both would go to the model.
@@ -149,12 +185,12 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - An error never holds a value from `me.toml`, my API key, the BA's URL, the prompt or the model's answer. Raise it with `from None`, or a traceback shows them. The name of the PDF holds my name, so an error while writing it names only the folder.
 - Never turn on LangSmith tracing (`LANGSMITH_TRACING`, `LANGCHAIN_TRACING_V2`): it would send every run to LangSmith, with the letter, my facts and my contact details.
 - Saved runs are SQLite files. They hold the letters and a copy of all inputs: the job ad, my whole profile, my facts and my contact details. `.gitignore` keeps them out of git with `*.db*`, which also covers `runs.db-wal` and `runs.db-shm`.
-- `discard` runs `VACUUM` after the delete, which writes the file anew. Without it, deleted text can stay readable in `runs.db`. `PRAGMA secure_delete` is not enough: SQLite leaves old copies of rows that it moved.
+- `discard` runs `VACUUM` after the delete, which writes the file anew. Without it, deleted text can stay readable in `runs.db`. `PRAGMA secure_delete` is not enough: SQLite leaves old copies of rows that it moved. After that `discard` runs `PRAGMA wal_checkpoint(TRUNCATE)`. SQLite writes the new file into `runs.db-wal` first, and the old one stays until the last program closes it. The server keeps it open for hours.
 - A sample run never gets my real files, also not my signature. It is recognised by its reference number (`SAMPLE_REF`), so never change that number.
 
 ## Layout
 `src/cover_letter_agent/`, one job per file:
-- `inputs/job.py`: `Job`, `JobError` and `load_job`, which loads, cleans and cuts the job ad
+- `inputs/job.py`: `Job`, `JobError` and `load_job`, which loads, cleans and cuts the job ad. `JobGoneError` and `JobBoardError` are two kinds of `JobError`, because the API needs a 404 for the one and a 502 for the other.
 - `inputs/me.py`: `Contact`, `Place`, `Me`, `MeError` and `load_me`, which reads and checks `me.toml`. `Place` says where a fact comes from: an employer, own projects, my education or `about_me`.
 - `inputs/load.py`: `Inputs` (job, profile, me), `load_inputs`, `load_sample`, `refresh_inputs`, which loads my two files again for a decision, and `load_saved_profile`, which the API uses too
 - `inputs/samples/`: `job.json`, `profile.json` and `me.toml`, a fictional ad and person. The ad asks for Kubernetes, which the person lacks on purpose.
@@ -165,30 +201,36 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `writer/prompt.md` and `writer/prompt.py`: the rules for the model, and the rest of what it reads (the ad, the facts, the last letter)
 - `writer/fake.py`: `FakeWriter`, the writer of the sample
 - `letter.py`: `letter_text`, which adds the salutation and the greeting to the paragraphs, and `only_paragraphs`, which takes them off again
-- `heading.py`: `new_recipient` and `new_subject`, which make the heading from the job ad, `heading_text`, which prints it, and `split_heading`, which reads it again
+- `heading.py`: `new_recipient` and `new_subject`, which make the heading from the job ad, `heading_text`, which prints it, `split_heading`, which reads it again, and `heading_lines`, which drops empty lines
 - `text.py`: `clean_lines`, which cleans a text from the job board or the model
 - `claims/compare.py`: `false_claims`, which compares each paragraph with its facts. The other files in `claims/` find the parts of a text to compare: `sentences.py`, `times.py` (also numbers), `technologies.py` and `names.py` (companies).
-- `export/pdf.py`: `WholeLetter` (all that stands in the PDF, except a signature), `letter_pdf`, `count_pages`, `pdf_name` and `ExportError`
+- `export/pdf.py`: `WholeLetter` (all that stands in the PDF, except a signature), `letter_pdf`, `letter_pictures` (the same pages as SVG, without a signature), `count_pages`, `pdf_name` and `ExportError`
 - `export/signature.py`: `find_signature`, which finds my picture and refuses a JPG, and `PickSignature`
-- `export/letter.typ`, `export/fonts/` and `export/blank.svg`: the layout, our font with its license, and an empty picture. In the layout every picture has the same height, so the empty one keeps the space for a signature when the check counts the pages.
+- `export/letter.typ`, `export/fonts/` and `export/blank.svg`: the layout, our font with its license, and an empty picture. In the layout every picture has the same height, so the empty one keeps the space for a signature when the check counts the pages, and in the pictures for the web app.
 - `workflow/state.py`: `LetterState` (what a run saves, with its own copy of the inputs), `Decision` (what I decide in a review) and `Answer` (a `Decision` plus the inputs as they are now)
 - `workflow/checks.py`: `find_problems(letter)`, the check that my own text gets too: only its pages
 - `workflow/steps.py`: `LetterSteps` with the five steps, and `after_check` and `after_review`, which pick the next step
 - `workflow/graph.py`: `build_graph`, only the order of the steps
-- `workflow/runs.py`: `open_runs` and `LetterRuns` (`start`, `get`, `decide`, `retry`, `discard`, `pending`), the only way to the saved runs. It doesn't know which model writes, where my signature and my other files are, or where its lines go: `open_runs` takes a function for each of the four.
-- `api/app.py`: `create_app`, which puts the API together and refuses other hosts. It takes the job board and a function that loads the profile, so that tests can pass their own.
-- `api/jobs.py`: the two routes, and `JobList` and `UsedSearch`, the answer of the first one. `UsedSearch` is the search that was really used, for the search fields of the web app.
+- `workflow/runs.py`: `open_runs` and `LetterRuns` (`create`, `start`, `get`, `facts`, `pages`, `decide`, `retry`, `discard`, `all`, `pending`), the only way to the saved runs. It doesn't know which model writes, where my signature and my other files are, or where its events go: `open_runs` takes a function for each of the four.
+- `events.py`: what happens while a letter is written, as data and not as text. The terminal prints a line for each event, and the web app shows the last one.
+- `my_runs.py`: `open_my_runs`, which opens the saved runs with my files, my signature and the writer (the fake one only for the sample). The terminal and the API both use it.
+- `api/app.py`: `create_app`, which puts the API together and refuses other hosts. It takes the job board and two functions, one loads the profile and one opens the saved runs, so that tests can pass their own.
+- `api/jobs.py`: the two routes for jobs, and `JobList` and `UsedSearch`, the answer of the first one. `UsedSearch` is the search that was really used, for the search fields of the web app.
+- `api/letters.py`: the routes for letters
+- `api/desk.py`: `Desk`, which puts the saved runs and the queue together, and what the web app gets from it: `LetterSummary`, `LetterDetails` and the states
+- `api/queue.py`: `LetterQueue`, which writes the letters in the background, and `open_queue`
 - `api/board.py`: `open_ba`, which opens the real job board, and `SafeBoard`
-- `api/errors.py`: `Problem` (the form of an error) and `add_error_handlers`, which turns the expected errors into answers
-- `api/server.py`: `serve`, which runs the API with the web server uvicorn. It sends uvicorn's line for each request to stderr.
+- `api/errors.py`: `Problem` (the form of an error), `add_error_handlers`, which turns the expected errors into answers, and `why_it_failed`, the reason of a failed letter as the web app may show it
+- `api/server.py`: `serve`, which runs the API with the web server uvicorn. It sends uvicorn's line for each request to stderr, except for the requests of a waiting page.
 - `paths.py`: the data folder with `runs.db`, `letters/`, `me.toml` and `signature.png`, and the `profile.json` of job-match-mcp
 - `arguments.py`: `parse_args`, which reads the command line, and one `...Args` class per kind of command
-- `output.py`: what the commands print
-- `cli.py`: runs the commands, picks the writer (the fake one only for the sample) and the signature (none for the sample), and turns errors into exit codes
+- `output.py`: what the commands print, also the line for each event
+- `cli.py`: runs the commands and turns errors into exit codes
 
 Everything else:
 - `.env.example`: the settings for the model, without a key
-- `tests/conftest.py`: the `anyio_backend` fixture (asyncio), and an autouse fixture for every test. It sets `XDG_DATA_HOME` to `tmp_path`, starts the test in `tmp_path` and removes all `LLM_...` variables, so no test touches my real files or my `.env`.
+- `tests/conftest.py`: the `anyio_backend` fixture (asyncio), and an autouse fixture for every test. It sets `XDG_DATA_HOME` to `tmp_path`, starts the test in `tmp_path` and removes all `LLM_...` variables, so no test touches my real files or my `.env`. `sample_files` puts the fictional files and settings there, for the tests that start a letter over the API.
+- `tests/writing.py`: for the tests of the queue, the desk and the letters in the API. `WaitingWriter` writes until the test gives it an answer, so the test can look around meanwhile.
 - `tests/pdfs.py`: reads the text and the pictures of a PDF for the tests, and has a tiny PNG and JPG as signatures
 - `tests/ba.py`: for the tests of the API. `FakeBA` is a fake job board. `local_client` asks the API as `localhost`, because a plain `TestClient` calls it `testserver` and gets a 400.
 - `tests/test_cli.py`: the commands. Fakes replace `JobsucheClient` and the service with the model, so no test needs the network. One test starts the real `cover-letter serve`. It has no profile there, so it asks no job board.

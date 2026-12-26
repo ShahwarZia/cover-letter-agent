@@ -210,24 +210,3 @@ def test_an_ad_that_the_job_board_cant_give(ba: FakeBA, api: TestClient) -> None
     for answer in (odd, down):
         assert answer.status_code == 502
         assert answer.json() == {"detail": "the job board gave no usable answer"}
-
-
-@pytest.mark.parametrize(
-    ("path", "errors"),
-    [
-        pytest.param("/jobs", ["409", "502"], id="list"),
-        pytest.param("/jobs/{ref}", ["404", "409", "502"], id="one-ad"),
-    ],
-)
-def test_the_schema_names_each_error(
-    api: TestClient, path: str, errors: list[str]
-) -> None:
-    """The web app makes its types from it. FastAPI adds the 422 itself."""
-    schema = api.get("/openapi.json").json()
-    problem = {"$ref": "#/components/schemas/Problem"}
-    named = [
-        status
-        for status, answer in schema["paths"][path]["get"]["responses"].items()
-        if answer["content"]["application/json"]["schema"] == problem
-    ]
-    assert sorted(named) == errors
