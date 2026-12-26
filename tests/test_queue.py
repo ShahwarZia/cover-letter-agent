@@ -6,6 +6,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.base import (
+    ChannelVersions,
+    Checkpoint,
+    CheckpointMetadata,
+)
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from writing import (
     DRAFT,
     FALSE_DRAFT,
@@ -230,6 +237,81 @@ async def test_a_bug_in_one_letter_doesnt_stop_the_next_one(
     assert record.getMessage() == f"a bug has stopped the letter of run {a}"
     assert record.levelno == logging.ERROR
     assert record.exc_info and record.exc_info[1] is bug  # so I see its traceback
+
+
+async def test_a_removed_letter_is_not_written(
+    tmp_path: Path, writer: WaitingWriter
+) -> None:
+    async with open_runs_and_queue(tmp_path, lambda job: writer) as (runs, queue):
+        a, b, c = [(await runs.create(_inputs(title))).run_id for title in "ABC"]
+        for run_id in (a, b, c):
+            queue.add(run_id)
+        assert await writer.asked.get() == "A"
+
+        await queue.remove(b)
+        assert list(queue.states()) == [a, c]
+        assert writer.is_writing  # A goes on
+
+        await queue.remove(a)
+        assert not writer.is_writing
+        [now] = queue.states().values()
+        assert isinstance(now, Writing)  # C never looks as if it waited for another one
+        assert await writer.asked.get() == "C"
+
+        await queue.remove(c)
+        assert queue.states() == {}
+        assert [letter.status for letter in await runs.all()] == ["unfinished"] * 3
+
+        queue.add(a)
+        assert await writer.asked.get() == "A"
+
+
+async def test_a_removed_letter_loses_its_reason(
+    tmp_path: Path, writer: WaitingWriter
+) -> None:
+    async with open_runs_and_queue(tmp_path, lambda job: writer) as (runs, queue):
+        run_id = (await runs.create(SAMPLE)).run_id
+        queue.add(run_id)
+        writer.answers.put_nowait(WriterError("no model gave a usable answer"))
+        await until_all_are_done(queue)
+        assert list(queue.reasons) == [run_id]
+        await queue.remove(run_id)
+        assert queue.reasons == {}
+
+
+async def test_a_late_save_doesnt_bring_a_deleted_letter_back(
+    tmp_path: Path, writer: WaitingWriter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """LangGraph saves in the background.
+
+    Here all steps are done and only the saves are missing when I delete the letter.
+    """
+    may_save = asyncio.Event()
+    aput = AsyncSqliteSaver.aput
+
+    async def slow_aput(
+        self: AsyncSqliteSaver,
+        config: RunnableConfig,
+        checkpoint: Checkpoint,
+        metadata: CheckpointMetadata,
+        new_versions: ChannelVersions,
+    ) -> RunnableConfig:
+        await may_save.wait()
+        return await aput(self, config, checkpoint, metadata, new_versions)
+
+    async with open_runs_and_queue(tmp_path, lambda job: writer) as (runs, queue):
+        run_id = (await runs.create(SAMPLE)).run_id
+        monkeypatch.setattr(AsyncSqliteSaver, "aput", slow_aput)
+        queue.add(run_id)
+        writer.answers.put_nowait(DRAFT)
+        await asyncio.sleep(0.3)
+        assert run_id in queue.states()
+
+        asyncio.get_running_loop().call_later(0.1, may_save.set)
+        await queue.remove(run_id)
+        await runs.discard(run_id)
+        await asyncio.sleep(0.1)
+        assert await runs.all() == []
 
 
 async def test_stop_waits_until_the_writing_has_ended(

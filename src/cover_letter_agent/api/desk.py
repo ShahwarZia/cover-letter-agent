@@ -1,13 +1,27 @@
 """The letters as the web app sees them: the saved runs together with the queue."""
 
 import asyncio
+from pathlib import Path
 from typing import Literal, cast
 
 from pydantic import BaseModel
 
+from cover_letter_agent.api.errors import (
+    BeingWrittenError,
+    NoFileError,
+    why_it_failed,
+)
 from cover_letter_agent.api.queue import LetterQueue, Queued, Writing
 from cover_letter_agent.inputs.load import Inputs
-from cover_letter_agent.workflow.runs import Letter, LetterRuns, NamedFact, Status
+from cover_letter_agent.workflow.runs import (
+    Letter,
+    LetterRuns,
+    NamedFact,
+    NothingToRetryError,
+    Status,
+    StepError,
+)
+from cover_letter_agent.workflow.state import Decision
 from cover_letter_agent.writer.types import Paragraph
 
 # No "review": if that step raises an error, the run still waits for you.
@@ -128,6 +142,60 @@ class Desk:
             run_id = (await self._runs.create(inputs)).run_id
             self._queue.add(run_id)
             return await self._get(run_id)
+
+    async def decide(
+        self, run_id: str, decision: Decision, version: int
+    ) -> LetterDetails:
+        """``version`` is the one that you have seen. A send back goes into the queue.
+
+        Raises ``BeingWrittenError`` and what ``LetterRuns.decide`` raises, but never
+        ``StepError``. That one means that your approval is saved and only the export
+        has failed. So you get the letter with the state ``failed``.
+        """
+        async with self._lock:
+            self._refuse_if_in_queue(run_id)
+            try:
+                await self._runs.decide(run_id, decision, version=version, write=False)
+            except StepError as exc:
+                self._queue.reasons[run_id] = why_it_failed(exc)
+            if decision.action == "send_back":
+                self._queue.add(run_id)
+            return await self._get(run_id)
+
+    async def retry(self, run_id: str) -> LetterDetails:
+        """The queue goes on with a failed or stopped letter.
+
+        Raises ``UnknownRunError``, ``BeingWrittenError`` or ``NothingToRetryError``.
+        """
+        async with self._lock:
+            self._refuse_if_in_queue(run_id)
+            # The queue would notice it too, but too late to tell you.
+            letter = await self._runs.get(run_id)
+            if not letter.takes_retry:
+                raise NothingToRetryError(letter)
+            self._queue.add(run_id)
+            return await self._get(run_id)
+
+    async def delete(self, run_id: str) -> None:
+        """Raises ``UnknownRunError``. An exported PDF stays."""
+        async with self._lock:
+            # First, because the next save of a running letter would bring it back.
+            await self._queue.remove(run_id)
+            await self._runs.discard(run_id)
+
+    async def file(self, run_id: str) -> Path:
+        """The PDF. Raises ``UnknownRunError`` or ``NoFileError``."""
+        async with self._lock:
+            path = Path((await self._runs.get(run_id)).path)
+            # Before the export the path is empty. Python takes that as the folder in
+            # which the server runs, so it is no file either.
+            if not path.is_file():
+                raise NoFileError
+            return path
+
+    def _refuse_if_in_queue(self, run_id: str) -> None:
+        if run_id in self._queue.states():
+            raise BeingWrittenError
 
     async def _find(self, ref: str) -> LetterDetails | None:
         for letter in await self._runs.pending():

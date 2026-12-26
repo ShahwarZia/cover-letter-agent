@@ -1,7 +1,9 @@
 """Saved runs: create, start, show, decide on, retry or discard one, and list them."""
 
+import asyncio
 from collections.abc import AsyncGenerator, Callable, Iterable, Sequence
 from contextlib import asynccontextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
@@ -41,6 +43,9 @@ type Status = Literal["waiting", "exported", "failed", "unfinished"]
 # this file doesn't need to know where your files are.
 type Refresh = Callable[[Inputs], Inputs]
 
+# Marks one call of LetterRuns._run(). A task inherits it from the task that starts it.
+_CALL: ContextVar[object] = ContextVar("call")
+
 
 @dataclass(frozen=True)
 class Letter:
@@ -71,6 +76,11 @@ class Letter:
         for a review.
         """
         return self.status != "exported" and self.text != ""
+
+    @property
+    def takes_retry(self) -> bool:
+        """A step failed or was stopped, so there is something left to do."""
+        return self.status in ("failed", "unfinished")
 
     @property
     def has_address_from_ad(self) -> bool:
@@ -342,7 +352,7 @@ class LetterRuns:
         yet. The run then waits for its review.
         """
         letter = await self.get(run_id)
-        if letter.status not in ("failed", "unfinished"):
+        if not letter.takes_retry:
             raise NothingToRetryError(letter)
         snapshot = await self._last_save(run_id)
         state = cast(LetterState, snapshot.values)
@@ -446,9 +456,14 @@ class LetterRuns:
         Raises ``StepError`` for the errors that a step announces. Any other
         exception is a bug and passes through with its traceback.
 
+        If this is cancelled, it still waits until all is saved. Otherwise a save could
+        come after a ``discard`` and bring the deleted run back.
+
         The only place that calls ``ainvoke``. With tracing on, LangGraph would
         send the letter to LangSmith.
         """
+        call = object()
+        _CALL.set(call)
         try:
             with tracing_context(enabled=False):
                 await self._graph.ainvoke(
@@ -459,7 +474,25 @@ class LetterRuns:
                 )
         except (WriterError, ExportError) as exc:
             raise StepError(str(exc), await self.get(run_id)) from exc
+        except asyncio.CancelledError:
+            await _until_all_is_saved(call)
+            raise
         return await self.get(run_id)
+
+
+async def _until_all_is_saved(call: object) -> None:
+    """Waits for the saves that a cancelled call of ``_run`` has left behind.
+
+    LangGraph saves in tasks of its own. It waits for them at its end, but not if it is
+    cancelled there. Only their context still says to which call they belong.
+    """
+    saves = [
+        task
+        for task in asyncio.all_tasks()
+        if task.get_context().get(_CALL) is call and task is not asyncio.current_task()
+    ]
+    if saves:
+        await asyncio.wait(saves)
 
 
 def _lacks_heading(state: LetterState) -> bool:

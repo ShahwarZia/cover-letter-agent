@@ -16,7 +16,6 @@ from writing import DRAFT, FALSE_DRAFT, WaitingWriter, open_test_runs
 
 from cover_letter_agent.api.app import create_app
 from cover_letter_agent.paths import data_folder, me_file, profile_file, runs_db
-from cover_letter_agent.workflow.state import Decision
 from cover_letter_agent.writer.types import WriterError
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("sample_files")]
@@ -25,6 +24,7 @@ FACT = (
     "Von 2022 bis 2025 habe ich bei der Muster Web GmbH als Softwareentwicklerin "
     "gearbeitet (Vue 3, TypeScript)."
 )
+PROBLEM = "paragraph 1: the number 2018 is not in any fact of Muster Web"  # FALSE_DRAFT
 
 
 @pytest.fixture
@@ -92,6 +92,21 @@ async def _until(api: httpx.AsyncClient, run_id: str, kind: str) -> None:
     raise AssertionError(f"the letter is still {state}")
 
 
+async def _ready(api: httpx.AsyncClient, writer: WaitingWriter) -> str:
+    """A letter that waits for my review. Returns the ID of the run."""
+    run_id = await _start(api)
+    writer.answers.put_nowait(DRAFT)
+    await _until(api, run_id, "review")
+    return run_id
+
+
+async def _decide(
+    api: httpx.AsyncClient, run_id: str, version: int, action: str, **parts: object
+) -> httpx.Response:
+    decision = {"version": version, "action": action, **parts}
+    return await api.post(f"/letters/{run_id}/decision", json=decision)
+
+
 async def test_a_letter_from_the_click_to_the_review(
     api: httpx.AsyncClient, writer: WaitingWriter
 ) -> None:
@@ -154,16 +169,15 @@ async def test_the_page_can_show_what_happens(
     await writer.asked.get()
     writer.answers.put_nowait(FALSE_DRAFT)
     await writer.asked.get()  # now it corrects the letter
-    problem = "paragraph 1: the number 2018 is not in any fact of Muster Web"
     assert (await _states(api))[first]["step"] == {
         "kind": "corrects",
         "version": 1,
-        "problems": [problem],
+        "problems": [PROBLEM],
     }
 
     writer.answers.put_nowait(FALSE_DRAFT)
     await _until(api, first, "review")
-    assert (await api.get(f"/letters/{first}")).json()["problems"] == [problem]
+    assert (await api.get(f"/letters/{first}")).json()["problems"] == [PROBLEM]
     assert (await _states(api))[second]["kind"] == "writing"
 
 
@@ -178,20 +192,227 @@ async def test_two_clicks_at_the_same_time_give_one_letter(
 async def test_a_second_click_gives_the_same_letter_until_it_is_exported(
     api: httpx.AsyncClient, ba: FakeBA, writer: WaitingWriter
 ) -> None:
-    old = await _start(api)
-    writer.answers.put_nowait(DRAFT)
-    await _until(api, old, "review")
+    old = await _ready(api, writer)
     ad = ba.ads.pop(REF)
     assert await _start(api) == old  # it doesn't need the ad any more
 
-    async with open_test_runs(data_folder(), lambda job: writer, print) as terminal:
-        await terminal.decide(old, Decision(action="approve"))
+    assert (await _decide(api, old, 1, "approve")).status_code == 200
     ba.ads[REF] = ad
     new = await _start(api)
     states = await _states(api)
     assert list(states) == [new, old]  # the last changed one comes first
     assert states[new]["kind"] == "writing"
     assert states[old] == {"kind": "exported"}
+
+
+async def test_the_browser_shows_the_pdf_of_an_approved_letter(
+    api: httpx.AsyncClient, writer: WaitingWriter
+) -> None:
+    run_id = await _ready(api, writer)
+    answer = await _decide(api, run_id, 1, "approve")
+    assert answer.status_code == 200
+    assert answer.json()["state"] == {"kind": "exported"}
+
+    file = await api.get(f"/letters/{run_id}/file")
+    assert file.status_code == 200
+    assert file.headers["content-type"] == "application/pdf"
+    assert file.headers["content-disposition"] == (
+        'inline; filename="Anschreiben_Mara_Beispiel.pdf"'
+    )
+    assert file.content.startswith(b"%PDF")
+
+
+async def test_two_approvals_at_the_same_time_export_once(
+    api: httpx.AsyncClient, writer: WaitingWriter
+) -> None:
+    run_id = await _ready(api, writer)
+    first, second = await asyncio.gather(
+        _decide(api, run_id, 1, "approve"), _decide(api, run_id, 1, "approve")
+    )
+    assert (first.status_code, second.status_code) == (200, 409)
+    assert second.json() == {
+        "detail": f"run '{run_id}' is exported, not waiting for a decision"
+    }
+
+
+async def test_an_edit_is_a_new_version_to_review(
+    api: httpx.AsyncClient, writer: WaitingWriter
+) -> None:
+    run_id = await _ready(api, writer)
+    old = (await api.get(f"/letters/{run_id}")).json()
+    answer = await _decide(
+        api, run_id, 1, "edit", text="Mein Text.", recipient=["Neu AG", "", "Bonn"]
+    )
+    assert answer.status_code == 200
+    assert answer.json() == old | {
+        "version": 2,
+        "state": {"kind": "review"},
+        "recipient": ["Neu AG", "Bonn"],
+        "has_address_from_ad": False,
+        "text": "Mein Text.",
+        "paragraphs": [],
+        "facts": {},
+        "gaps": [],
+    }
+
+    old_tab = await _decide(api, run_id, 1, "approve")
+    assert old_tab.status_code == 409
+    assert old_tab.json() == {"detail": "version 1 is not the last one, version 2 is"}
+    assert (await api.get(f"/letters/{run_id}")).json() == answer.json()
+
+
+async def test_a_letter_that_i_send_back_goes_into_the_queue(
+    api: httpx.AsyncClient, writer: WaitingWriter
+) -> None:
+    """Until the new letter is ready, no click may count for it."""
+    run_id = await _ready(api, writer)
+    other = await _start(api, OTHER_REF)
+    answer = await _decide(api, run_id, 1, "send_back", text="Kürzer, bitte.")
+    assert answer.status_code == 200
+    assert answer.json()["state"] == {"kind": "queued", "before": 1}
+
+    async def click() -> None:
+        for refused in (
+            await _decide(api, run_id, 1, "approve"),
+            await api.post(f"/letters/{run_id}/retry"),
+        ):
+            assert refused.status_code == 409
+            assert refused.json() == {"detail": "this letter is still being written"}
+
+    await click()
+    writer.answers.put_nowait(DRAFT)
+    await _until(api, other, "review")
+    assert (await _states(api))[run_id]["kind"] == "writing"
+    await click()
+
+    writer.answers.put_nowait(DRAFT)
+    await _until(api, run_id, "review")
+    assert (await api.get(f"/letters/{run_id}")).json()["version"] == 2
+
+
+async def test_my_contact_details_are_not_sent_back(
+    api: httpx.AsyncClient, writer: WaitingWriter
+) -> None:
+    run_id = await _ready(api, writer)
+    comment = "Nenne auch 030 23125001."
+    answer = await _decide(api, run_id, 1, "send_back", text=comment)
+    assert answer.status_code == 409
+    assert answer.json() == {
+        "detail": "your comment holds your contact details (phone), and they must not "
+        "go to a model. Take them out first"
+    }
+    assert await _states(api) == {run_id: {"kind": "review"}}
+
+
+async def test_a_letter_that_was_never_checked_is_shown_before_its_export(
+    api: httpx.AsyncClient, writer: WaitingWriter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page has shown its text, but not its problems."""
+
+    def bug(letter: object) -> list[str]:
+        raise RuntimeError("the check broke")
+
+    run_id = await _start(api)
+    with monkeypatch.context() as broken:
+        broken.setattr("cover_letter_agent.workflow.steps.find_problems", bug)
+        writer.answers.put_nowait(FALSE_DRAFT)
+        await _until(api, run_id, "failed")
+
+    answer = await _decide(api, run_id, 1, "approve")
+    assert answer.status_code == 409
+    assert answer.json() == {
+        "detail": "version 1 was not exported, because you haven't reviewed all of it "
+        "yet. Read it, then approve it again"
+    }
+    letter = (await api.get(f"/letters/{run_id}")).json()
+    assert letter["state"] == {"kind": "review"}
+    assert letter["problems"] == [PROBLEM]
+
+    answer = await _decide(api, run_id, 1, "approve")
+    assert answer.json()["state"] == {"kind": "exported"}
+
+
+async def test_a_failed_export_can_be_retried(
+    api: httpx.AsyncClient, writer: WaitingWriter, caplog: pytest.LogCaptureFixture
+) -> None:
+    """My approval is saved, so it is no error and I don't have to approve again."""
+    run_id = await _ready(api, writer)
+    folder = data_folder() / "letters"
+    folder.write_text("a file where the folder should be")
+    answer = await _decide(api, run_id, 1, "approve")
+    assert answer.status_code == 200
+    assert answer.json()["state"] == {
+        "kind": "failed",
+        "failed_step": "export",
+        "reason": "the PDF can't be made, the terminal says why",
+    }
+    [message] = caplog.messages
+    assert message.startswith(str(folder))
+
+    folder.unlink()
+    clicks = await asyncio.gather(
+        *(api.post(f"/letters/{run_id}/retry") for _ in range(2))
+    )
+    assert [answer.status_code for answer in clicks] == [202, 409]
+    assert clicks[0].json()["state"]["kind"] == "writing"
+    await _until(api, run_id, "exported")
+
+
+async def test_a_letter_in_review_has_nothing_to_retry(
+    api: httpx.AsyncClient, writer: WaitingWriter
+) -> None:
+    run_id = await _ready(api, writer)
+    answer = await api.post(f"/letters/{run_id}/retry")
+    assert answer.status_code == 409
+    assert answer.json() == {
+        "detail": f"run '{run_id}' is waiting, there is nothing to retry"
+    }
+    assert await _states(api) == {run_id: {"kind": "review"}}
+
+
+async def test_a_letter_is_deleted_while_it_is_written(
+    api: httpx.AsyncClient, writer: WaitingWriter
+) -> None:
+    first, second = await _start(api), await _start(api, OTHER_REF)
+    await writer.asked.get()
+    clicks = await asyncio.gather(*(api.delete(f"/letters/{first}") for _ in range(2)))
+    assert [answer.status_code for answer in clicks] == [204, 404]
+    assert clicks[0].content == b""
+    [(run_id, state)] = (await _states(api)).items()
+    assert (run_id, state["kind"]) == (second, "writing")
+
+    writer.answers.put_nowait(DRAFT)
+    await _until(api, second, "review")
+    assert writer.asked.qsize() == 1  # the second click hasn't started it twice
+    assert await _start(api) != first  # the job has no letter any more
+
+
+async def test_a_deleted_letter_doesnt_come_back(
+    api: httpx.AsyncClient, writer: WaitingWriter
+) -> None:
+    """The model answers in the same moment, so the run is just about to save."""
+    run_id = await _start(api)
+    await writer.asked.get()
+    writer.answers.put_nowait(DRAFT)
+    assert (await api.delete(f"/letters/{run_id}")).status_code == 204
+    await asyncio.sleep(0.2)
+    assert await _states(api) == {}
+
+
+async def test_a_letter_without_a_pdf(
+    api: httpx.AsyncClient, writer: WaitingWriter
+) -> None:
+    async def assert_no_file() -> None:
+        answer = await api.get(f"/letters/{run_id}/file")
+        assert answer.status_code == 404
+        assert answer.json() == {"detail": "there is no PDF of this letter"}
+
+    run_id = await _ready(api, writer)
+    await assert_no_file()
+    await _decide(api, run_id, 1, "approve")
+    [pdf] = (data_folder() / "letters" / run_id).iterdir()
+    pdf.unlink()
+    await assert_no_file()
 
 
 async def test_a_slow_job_board_stops_no_other_request(writer: WaitingWriter) -> None:
@@ -257,10 +478,40 @@ async def test_an_old_run_without_any_values(api: httpx.AsyncClient) -> None:
     assert details == details | short
 
 
-async def test_an_unknown_letter(api: httpx.AsyncClient) -> None:
-    answer = await api.get("/letters/nope")
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/letters/nope"),
+        ("POST", "/letters/nope/decision"),
+        ("POST", "/letters/nope/retry"),
+        ("DELETE", "/letters/nope"),
+        ("GET", "/letters/nope/file"),
+    ],
+)
+async def test_an_unknown_letter(
+    method: str, path: str, api: httpx.AsyncClient
+) -> None:
+    body = {"version": 1, "action": "approve"} if path.endswith("decision") else None
+    answer = await api.request(method, path, json=body)
     assert answer.status_code == 404
     assert answer.json() == {"detail": "there is no such letter"}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param({"action": "approve"}, id="no-version"),
+        pytest.param({"version": 1, "action": "send_back"}, id="no-comment"),
+        pytest.param({"version": 1, "action": "edit", "subject": [" "]}, id="subject"),
+    ],
+)
+async def test_a_decision_that_makes_no_sense(
+    body: dict[str, object], api: httpx.AsyncClient, writer: WaitingWriter
+) -> None:
+    run_id = await _ready(api, writer)
+    answer = await api.post(f"/letters/{run_id}/decision", json=body)
+    assert answer.status_code == 422
+    assert (await api.get(f"/letters/{run_id}")).json()["version"] == 1
 
 
 async def test_the_settings_come_first(

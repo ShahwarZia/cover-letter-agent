@@ -64,10 +64,20 @@ class LetterQueue:
         self.reasons.pop(run_id, None)
         self._waiting.append(run_id)
         if self._now is None:
-            # Not in _work(), because that starts a moment later. Until then the letter
-            # would look as if it waited for another one.
-            self._now = self._next()
-            self._worker = asyncio.create_task(self._work())
+            self._start()
+
+    async def remove(self, run_id: str) -> None:
+        """Takes a letter out, if it is in the queue. The other ones are still written.
+
+        If it is being written, this stops it. Nothing of it is saved any more when this
+        returns, so then the run can be deleted.
+        """
+        self.reasons.pop(run_id, None)
+        if run_id in self._waiting:
+            self._waiting.remove(run_id)
+        elif self._now is not None and self._now[0] == run_id:
+            await self.stop()
+            self._start()
 
     def states(self) -> dict[str, Writing | Queued]:
         """The letters that are not done yet, by the ID of their run.
@@ -99,6 +109,13 @@ class LetterQueue:
             self._worker.cancel()
             # Not "await self._worker": that would raise the worker's CancelledError.
             await asyncio.wait([self._worker])
+
+    def _start(self) -> None:
+        """Writes the letters that wait."""
+        # Not only in _work(), because that starts a moment later. Until then the letter
+        # would look as if it waited for another one.
+        self._now = self._next()
+        self._worker = asyncio.create_task(self._work())
 
     async def _work(self) -> None:
         """Ends when no letter waits any more. The next ``add`` starts it again."""

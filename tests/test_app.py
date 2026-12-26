@@ -132,16 +132,21 @@ def test_no_website_may_read_an_answer() -> None:
         ("post", "/letters", ["404", "409", "502"]),
         ("get", "/letters", []),
         ("get", "/letters/{run_id}", ["404"]),
+        ("post", "/letters/{run_id}/decision", ["404", "409"]),
+        ("post", "/letters/{run_id}/retry", ["404", "409"]),
+        ("delete", "/letters/{run_id}", ["404"]),
+        ("get", "/letters/{run_id}/file", ["404"]),
     ],
 )
 def test_the_schema_names_each_error(method: str, path: str, errors: list[str]) -> None:
     """FastAPI adds the 422 itself."""
     route = create_app().openapi()["paths"][path][method]
-    problem = {"$ref": "#/components/schemas/Problem"}
+    problem = {"schema": {"$ref": "#/components/schemas/Problem"}}
     named = [
         status
         for status, answer in route["responses"].items()
-        if answer["content"]["application/json"]["schema"] == problem
+        # A deleted letter has no content, and a PDF is no JSON.
+        if answer.get("content", {}).get("application/json") == problem
     ]
     assert sorted(named) == errors
 

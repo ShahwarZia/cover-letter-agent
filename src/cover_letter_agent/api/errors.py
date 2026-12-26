@@ -16,7 +16,15 @@ from pydantic import BaseModel
 from cover_letter_agent.inputs.job import JobBoardError, JobError, JobGoneError
 from cover_letter_agent.inputs.me import MeError
 from cover_letter_agent.llm.settings import SettingsError
-from cover_letter_agent.workflow.runs import StepError, UnknownRunError
+from cover_letter_agent.workflow.runs import (
+    ContactDetailsError,
+    NoDecisionError,
+    NothingToRetryError,
+    NotReviewedError,
+    OutdatedError,
+    StepError,
+    UnknownRunError,
+)
 
 BOARD_DOWN = "the job board gave no usable answer"
 JOB_GONE = "there is no such job ad, or it is gone"
@@ -32,6 +40,21 @@ class Problem(BaseModel):
     """Why the request failed, without any of your data."""
 
     detail: str  # also without a path, a URL or a text from an ad
+
+
+class BeingWrittenError(Exception):
+    """The letter waits in the queue or is being written.
+
+    So it takes no decision and no retry now. ``LetterRuns`` doesn't know this error,
+    because only the API has a queue.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("this letter is still being written")
+
+
+class NoFileError(Exception):
+    """The letter isn't exported yet, or somebody has deleted its PDF."""
 
 
 def add_error_handlers(app: FastAPI) -> None:
@@ -87,6 +110,21 @@ def add_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(UnknownRunError)
     async def no_letter(_: Request, exc: UnknownRunError) -> JSONResponse:
         return _answer(404, "there is no such letter")
+
+    @app.exception_handler(NoFileError)
+    async def no_file(_: Request, exc: NoFileError) -> JSONResponse:
+        return _answer(404, "there is no PDF of this letter")
+
+    # The page can show the texts of these as they are. They name a run, a version or a
+    # field like "phone", and never a value from your files.
+    @app.exception_handler(BeingWrittenError)
+    @app.exception_handler(ContactDetailsError)
+    @app.exception_handler(NoDecisionError)
+    @app.exception_handler(NothingToRetryError)
+    @app.exception_handler(NotReviewedError)
+    @app.exception_handler(OutdatedError)
+    async def not_possible_now(_: Request, exc: Exception) -> JSONResponse:
+        return _answer(409, str(exc))
 
 
 def why_it_failed(exc: StepError | SettingsError) -> str:

@@ -2,9 +2,9 @@
 
 from typing import Literal, Self, TypedDict
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
-from cover_letter_agent.heading import new_recipient, new_subject
+from cover_letter_agent.heading import heading_lines, new_recipient, new_subject
 from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.inputs.load import Inputs
 
@@ -80,6 +80,12 @@ class Decision(BaseModel):
     text: str = ""
     recipient: tuple[str, ...] | None = None
     subject: tuple[str, ...] | None = None
+
+    @field_validator("recipient", "subject")
+    @classmethod
+    def _drop_empty_lines(cls, lines: tuple[str, ...] | None) -> tuple[str, ...] | None:
+        """In the terminal, all below an empty line would count as the text."""
+        return None if lines is None else heading_lines("\n".join(lines))
 
     @model_validator(mode="after")
     def _check_parts(self) -> Self:
