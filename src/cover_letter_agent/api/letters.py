@@ -6,7 +6,7 @@ the rules for a letter, the same ones as for the terminal.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import FileResponse
 from job_match_mcp.args import Ref
 from pydantic import BaseModel
@@ -128,3 +128,24 @@ async def get_file(run_id: str, desk: MyDesk) -> FileResponse:
     """The PDF of an exported letter. The browser shows it and doesn't download it."""
     path = await desk.file(run_id)
     return FileResponse(path, filename=path.name, content_disposition_type="inline")
+
+
+@router.get(
+    "/{run_id}/pages/{number}",
+    response_class=Response,
+    responses={
+        200: {"content": {"image/svg+xml": {}}},
+        404: {"model": Problem},
+        409: {"model": Problem},
+    },
+)
+async def get_page(run_id: str, number: int, desk: MyDesk) -> Response:
+    """A page of the finished letter as a picture, to look at before you approve it.
+
+    It has your contact details as they are now, but never your signature: its space
+    stays empty. After the export there are no pictures any more, only the PDF.
+    """
+    picture = await desk.page(run_id, number)
+    # no-store: the browser must not keep a picture with your contact details.
+    headers = {"Cache-Control": "no-store"}
+    return Response(picture, media_type="image/svg+xml", headers=headers)

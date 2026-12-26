@@ -5,6 +5,7 @@ from collections.abc import AsyncGenerator, Callable, Iterable, Sequence
 from contextlib import asynccontextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Literal, cast
 from uuid import uuid4
@@ -16,7 +17,7 @@ from langgraph.types import Command, StateSnapshot
 from langsmith import tracing_context
 
 from cover_letter_agent.events import Report
-from cover_letter_agent.export.pdf import ExportError
+from cover_letter_agent.export.pdf import ExportError, WholeLetter, letter_pictures
 from cover_letter_agent.export.signature import PickSignature
 from cover_letter_agent.heading import new_recipient
 from cover_letter_agent.inputs.job import Job
@@ -186,11 +187,13 @@ class LetterRuns:
         graph: LetterGraph,
         saver: AsyncSqliteSaver,
         pick_writer: PickWriter,
+        pick_signature: PickSignature,
         refresh: Refresh,
     ) -> None:
         self._graph = graph
         self._saver = saver
         self._pick_writer = pick_writer
+        self._pick_signature = pick_signature
         self._refresh = refresh
 
     async def create(self, inputs: Inputs) -> Letter:
@@ -271,9 +274,7 @@ class LetterRuns:
         """
         if not letter.paragraphs:
             return {}
-        snapshot = await self._last_save(letter.run_id)
-        state = cast(LetterState, snapshot.values)
-        inputs = Inputs.model_validate(state["inputs"])
+        inputs = await self._saved_inputs(letter.run_id)
         texts = all_facts(inputs.me.facts, inputs.profile.languages)
         named = {fact_id for part in letter.paragraphs for fact_id in part.facts}
         return {
@@ -281,6 +282,35 @@ class LetterRuns:
             for fact_id, text in texts.items()
             if fact_id in named
         }
+
+    async def pages(self, letter: Letter, *, fresh: bool) -> list[bytes]:
+        """What an approval would export now, as one picture (SVG) for each page.
+
+        Without your signature: only its space is there. There are no pictures before
+        the first text, and none after the export. They would have today's date then,
+        and there is the PDF.
+
+        With ``fresh`` your files are loaded again, as an approval does it. Otherwise
+        the contact details are the ones in the run, so a mistake in ``me.toml`` or in
+        your profile doesn't matter.
+
+        Raises ``UnknownRunError``, ``ExportError`` if the signature can't be used, and
+        with ``fresh`` the errors of ``refresh``.
+        """
+        if not letter.takes_decision:
+            return []
+        inputs = await self._saved_inputs(letter.run_id)
+        if fresh:
+            inputs = self._refresh(inputs)
+        whole = WholeLetter(
+            contact=inputs.me.contact,
+            recipient=letter.recipient,
+            subject=letter.subject,
+            text=letter.text,
+            day=date.today(),
+        )
+        signature = self._pick_signature(inputs.job)
+        return letter_pictures(whole, signed=signature is not None)
 
     async def decide(
         self,
@@ -414,6 +444,11 @@ class LetterRuns:
             raise UnknownRunError(run_id)
         return snapshot
 
+    async def _saved_inputs(self, run_id: str) -> Inputs:
+        """The run's own copy. Raises ``UnknownRunError``."""
+        state = cast(LetterState, (await self._last_save(run_id)).values)
+        return Inputs.model_validate(state["inputs"])
+
     async def _back_to_review(self, run_id: str, state: LetterState) -> Letter:
         """Lets a run wait at its review again, with the last letter.
 
@@ -529,7 +564,9 @@ async def open_runs(
         raise DataFolderError(str(exc)) from exc
     async with AsyncSqliteSaver.from_conn_string(str(db)) as saver:
         steps = LetterSteps(pick_writer, pick_signature, letters, report)
-        yield LetterRuns(build_graph(steps, saver), saver, pick_writer, refresh)
+        yield LetterRuns(
+            build_graph(steps, saver), saver, pick_writer, pick_signature, refresh
+        )
 
 
 def _config(run_id: str) -> RunnableConfig:

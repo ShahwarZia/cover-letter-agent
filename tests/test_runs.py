@@ -23,7 +23,7 @@ from pdfs import PNG, count_pictures, pdf_text, squeezed
 from pydantic import ValidationError
 
 from cover_letter_agent.events import Corrects, Event, NotCorrected, Report
-from cover_letter_agent.export.pdf import ExportError, WholeLetter
+from cover_letter_agent.export.pdf import ExportError, WholeLetter, letter_pictures
 from cover_letter_agent.heading import new_subject
 from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.inputs.load import Inputs, load_sample
@@ -778,6 +778,25 @@ async def test_an_export_uses_my_new_contact_details(
             assert letter.changed == ("profile", "me")
         exported = await runs.decide(letter.run_id, APPROVE)
     _assert_exported(exported, letter, _my_new_files(SAMPLE).me.contact)
+
+
+async def test_the_pictures_show_the_same_letter_that_an_approval_exports(
+    db: Path, letters: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    exported: list[WholeLetter] = []
+
+    def export(letter: WholeLetter, signature: Path | None) -> bytes:
+        exported.append(letter)
+        return b"%PDF"
+
+    monkeypatch.setattr("cover_letter_agent.workflow.steps.letter_pdf", export)
+    async with _open_runs(db, letters, FakeWriter(), _my_new_files) as runs:
+        letter = await runs.start(SAMPLE)
+        pictures = await runs.pages(letter, fresh=True)
+        assert pictures != await runs.pages(letter, fresh=False)  # my old phone number
+        await runs.decide(letter.run_id, APPROVE)
+    [whole] = exported
+    assert pictures == letter_pictures(whole, signed=False)
 
 
 async def test_if_a_file_cannot_be_used_the_run_still_waits(

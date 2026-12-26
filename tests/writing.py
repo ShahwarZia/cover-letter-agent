@@ -1,6 +1,6 @@
 """For the tests that watch a letter while it is written: the queue, the desk, the API.
 
-A writer that waits for the test, and saved runs without any of my files.
+A writer that waits for the test, and the saved runs with the queue.
 """
 
 import asyncio
@@ -10,6 +10,9 @@ from pathlib import Path
 
 from cover_letter_agent.api.queue import LetterQueue, open_queue
 from cover_letter_agent.events import Event, Report
+from cover_letter_agent.export.signature import find_signature
+from cover_letter_agent.inputs.load import refresh_inputs
+from cover_letter_agent.paths import me_file, profile_file, signature_file
 from cover_letter_agent.workflow.runs import LetterRuns, open_runs
 from cover_letter_agent.writer.types import (
     Draft,
@@ -51,12 +54,13 @@ class WaitingWriter:
 def open_test_runs(
     folder: Path, pick_writer: PickWriter, report: Report
 ) -> AbstractAsyncContextManager[LetterRuns]:
+    """My files and my signature are the ones in the data folder of the test."""
     return open_runs(
         folder / "runs.db",
         folder / "letters",
         pick_writer,
-        lambda job: None,
-        lambda inputs: inputs,
+        lambda job: find_signature(signature_file()),
+        lambda inputs: refresh_inputs(inputs, profile_file(), me_file()),
         report,
     )
 

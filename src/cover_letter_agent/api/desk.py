@@ -9,9 +9,11 @@ from pydantic import BaseModel
 from cover_letter_agent.api.errors import (
     BeingWrittenError,
     NoFileError,
+    NoPageError,
     why_it_failed,
 )
 from cover_letter_agent.api.queue import LetterQueue, Queued, Writing
+from cover_letter_agent.export.pdf import ExportError
 from cover_letter_agent.inputs.load import Inputs
 from cover_letter_agent.workflow.runs import (
     Letter,
@@ -87,6 +89,9 @@ class LetterDetails(LetterSummary):
     facts: dict[str, NamedFact]  # those that the paragraphs name, by their ID
     gaps: tuple[str, ...]  # what the ad asks for and no fact shows
     problems: tuple[str, ...]
+    # How many pictures of the finished letter there are. 0 as long as there is no
+    # letter, and after the export, because then there is the PDF.
+    pages: int
 
 
 class Desk:
@@ -193,6 +198,20 @@ class Desk:
                 raise NoFileError
             return path
 
+    async def page(self, run_id: str, number: int) -> bytes:
+        """One page of the finished letter as a picture (SVG), before you approve it.
+
+        Raises ``UnknownRunError`` or ``NoPageError``. If an approval would fail because
+        of one of your files, it raises ``ProfileError``, ``MeError`` or
+        ``ExportError``.
+        """
+        async with self._lock:
+            letter = await self._runs.get(run_id)
+            pages = await self._runs.pages(letter, fresh=True)
+            if not 1 <= number <= len(pages):
+                raise NoPageError
+            return pages[number - 1]
+
     def _refuse_if_in_queue(self, run_id: str) -> None:
         if run_id in self._queue.states():
             raise BeingWrittenError
@@ -220,7 +239,15 @@ class Desk:
             facts=await self._runs.facts(letter),
             gaps=letter.gaps,
             problems=letter.problems,
+            pages=await self._count_pages(letter),
         )
+
+    async def _count_pages(self, letter: Letter) -> int:
+        """Never fails, because you must be able to read the letter in any case."""
+        try:
+            return len(await self._runs.pages(letter, fresh=False))
+        except ExportError:
+            return 1  # so the web app asks for this picture, and gets the reason
 
     def _state(self, letter: Letter, in_queue: Queued | Writing | None) -> State:
         if in_queue is not None:

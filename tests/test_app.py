@@ -136,6 +136,7 @@ def test_no_website_may_read_an_answer() -> None:
         ("post", "/letters/{run_id}/retry", ["404", "409"]),
         ("delete", "/letters/{run_id}", ["404"]),
         ("get", "/letters/{run_id}/file", ["404"]),
+        ("get", "/letters/{run_id}/pages/{number}", ["404", "409"]),
     ],
 )
 def test_the_schema_names_each_error(method: str, path: str, errors: list[str]) -> None:

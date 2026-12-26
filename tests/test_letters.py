@@ -12,10 +12,17 @@ from ba import OTHER_REF, REF, FakeBA, job_ad
 from jobsuche_client import JobsucheClient
 from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from pdfs import JPG, PNG
 from writing import DRAFT, FALSE_DRAFT, WaitingWriter, open_test_runs
 
 from cover_letter_agent.api.app import create_app
-from cover_letter_agent.paths import data_folder, me_file, profile_file, runs_db
+from cover_letter_agent.paths import (
+    data_folder,
+    me_file,
+    profile_file,
+    runs_db,
+    signature_file,
+)
 from cover_letter_agent.writer.types import WriterError
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("sample_files")]
@@ -137,6 +144,7 @@ async def test_a_letter_from_the_click_to_the_review(
         "facts": {},
         "gaps": [],
         "problems": [],
+        "pages": 0,
     }
     assert (await api.get(f"/letters/{new['run_id']}")).json() == new
 
@@ -157,6 +165,7 @@ async def test_a_letter_from_the_click_to_the_review(
             }
         },
         "gaps": ["Kubernetes"],
+        "pages": 1,
     }
 
 
@@ -203,6 +212,99 @@ async def test_a_second_click_gives_the_same_letter_until_it_is_exported(
     assert list(states) == [new, old]  # the last changed one comes first
     assert states[new]["kind"] == "writing"
     assert states[old] == {"kind": "exported"}
+
+
+async def _picture(api: httpx.AsyncClient, run_id: str, number: int = 1) -> bytes:
+    answer = await api.get(f"/letters/{run_id}/pages/{number}")
+    assert answer.status_code == 200
+    assert answer.headers["content-type"] == "image/svg+xml"
+    assert answer.headers["cache-control"] == "no-store"
+    assert answer.content.startswith(b"<svg")
+    return answer.content
+
+
+async def test_each_page_is_a_picture_until_the_letter_is_exported(
+    api: httpx.AsyncClient, writer: WaitingWriter
+) -> None:
+    async def statuses() -> list[int]:
+        pages = [f"/letters/{run_id}/pages/{number}" for number in range(4)]
+        return [(await api.get(page)).status_code for page in pages]
+
+    run_id = await _start(api)
+    assert await statuses() == [404, 404, 404, 404]
+    writer.answers.put_nowait(DRAFT)
+    await _until(api, run_id, "review")
+    assert await statuses() == [404, 200, 404, 404]
+
+    answer = await _decide(api, run_id, 1, "edit", text="Zeile\n" * 60)
+    assert answer.json()["pages"] == 2
+    assert await statuses() == [404, 200, 200, 404]
+    assert await _picture(api, run_id, 1) != await _picture(api, run_id, 2)
+
+    answer = await _decide(api, run_id, 2, "approve")
+    assert answer.json()["pages"] == 0  # now there is the PDF
+    assert await statuses() == [404, 404, 404, 404]
+    missing = await api.get(f"/letters/{run_id}/pages/1")
+    assert missing.json() == {"detail": "this letter has no such page"}
+
+
+async def test_a_picture_has_my_contact_details_as_they_are_now(
+    api: httpx.AsyncClient, writer: WaitingWriter, caplog: pytest.LogCaptureFixture
+) -> None:
+    run_id = await _ready(api, writer)
+    letter = (await api.get(f"/letters/{run_id}")).json()
+    old = await _picture(api, run_id)
+    me = me_file().read_text()
+    me_file().write_text(me.replace("030 23125001", "030 23125999"))
+    assert await _picture(api, run_id) != old
+
+    # With a mistake in the file, the picture is refused like an approval. But I can
+    # still read the letter.
+    me_file().write_text(me.replace("phone", "telephone"))
+    for answer in (
+        await api.get(f"/letters/{run_id}/pages/1"),
+        await _decide(api, run_id, 1, "approve"),
+    ):
+        assert answer.status_code == 409
+        assert answer.json() == {
+            "detail": "your me.toml can't be used, the terminal says why"
+        }
+    assert [message.partition(": ")[0] for message in caplog.messages] == [
+        str(me_file()),
+        str(me_file()),
+    ]
+    assert (await api.get(f"/letters/{run_id}")).json() == letter
+
+
+async def test_a_picture_leaves_the_space_of_my_signature_empty(
+    api: httpx.AsyncClient, writer: WaitingWriter
+) -> None:
+    run_id = await _ready(api, writer)
+    without = await _picture(api, run_id)
+    signature_file().write_bytes(PNG)
+    with_space = await _picture(api, run_id)
+    assert with_space != without
+    signature_file().write_bytes(b"nobody reads this")
+    assert await _picture(api, run_id) == with_space
+
+
+async def test_a_signature_that_cant_be_used_hides_no_letter(
+    api: httpx.AsyncClient, writer: WaitingWriter, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The picture says before the approval that the export would fail."""
+    run_id = await _ready(api, writer)
+    jpg = signature_file().with_suffix(".jpg")
+    jpg.write_bytes(JPG)
+    letter = (await api.get(f"/letters/{run_id}")).json()
+    assert letter["state"] == {"kind": "review"}
+    assert letter["pages"] == 1
+    assert caplog.messages == []
+
+    answer = await api.get(f"/letters/{run_id}/pages/1")
+    assert answer.status_code == 409
+    assert answer.json() == {"detail": "the PDF can't be made, the terminal says why"}
+    [message] = caplog.messages
+    assert message.startswith(f"{jpg}: convert this picture to signature.png")
 
 
 async def test_the_browser_shows_the_pdf_of_an_approved_letter(

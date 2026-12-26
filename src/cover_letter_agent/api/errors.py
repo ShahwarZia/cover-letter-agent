@@ -13,6 +13,7 @@ from job_match_mcp.find import JobBoardDownError, NoPlaceError
 from jobsuche_client import JobsucheError
 from pydantic import BaseModel
 
+from cover_letter_agent.export.pdf import ExportError
 from cover_letter_agent.inputs.job import JobBoardError, JobError, JobGoneError
 from cover_letter_agent.inputs.me import MeError
 from cover_letter_agent.llm.settings import SettingsError
@@ -57,6 +58,10 @@ class NoFileError(Exception):
     """The letter isn't exported yet, or somebody has deleted its PDF."""
 
 
+class NoPageError(Exception):
+    """The letter has fewer pages, isn't written yet or is exported already."""
+
+
 def add_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(ProfileError)
     async def no_profile(_: Request, exc: ProfileError) -> JSONResponse:
@@ -96,7 +101,13 @@ def add_error_handlers(app: FastAPI) -> None:
     async def no_text(_: Request, exc: JobError) -> JSONResponse:
         return _answer(409, "this job ad has no text, so no letter can answer it")
 
-    # The text of the next two holds a path, so only the terminal gets it.
+    # The text of the next three holds a path, so only the terminal gets it.
+    # This one is only for a picture. A failed export is a StepError.
+    @app.exception_handler(ExportError)
+    async def no_picture(_: Request, exc: ExportError) -> JSONResponse:
+        logger.warning("%s", exc)
+        return _answer(409, NO_PDF)
+
     @app.exception_handler(MeError)
     async def no_facts(_: Request, exc: MeError) -> JSONResponse:
         logger.warning("%s", exc)
@@ -114,6 +125,10 @@ def add_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(NoFileError)
     async def no_file(_: Request, exc: NoFileError) -> JSONResponse:
         return _answer(404, "there is no PDF of this letter")
+
+    @app.exception_handler(NoPageError)
+    async def no_page(_: Request, exc: NoPageError) -> JSONResponse:
+        return _answer(404, "this letter has no such page")
 
     # The page can show the texts of these as they are. They name a run, a version or a
     # field like "phone", and never a value from your files.
