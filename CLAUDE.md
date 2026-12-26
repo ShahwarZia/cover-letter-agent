@@ -1,8 +1,8 @@
 # cover-letter-agent
 
-A LangGraph workflow that drafts a cover letter for a BA job ad from my own facts, checks the draft in code, pauses for my review, and exports the letter only after I approve. A FastAPI layer follows in this repo; the Nuxt frontend is a separate repo.
+A LangGraph workflow that drafts a cover letter for a BA job ad from my own facts, checks the draft in code, pauses for my review, and exports the letter only after I approve. The API for the web app (FastAPI) is in this repo too; the Nuxt frontend is a separate repo.
 
-Status: the workflow runs from draft to export on the command line, with a real job ad, my profile and my facts. A model writes the letter, and the code compares it with my facts. If it finds problems, the model gets one try to correct them. The export is a PDF that I can send. Not built yet: the FastAPI layer.
+Status: the workflow runs from draft to export on the command line, with a real job ad, my profile and my facts. A model writes the letter, and the code compares it with my facts. If it finds problems, the model gets one try to correct them. The export is a PDF that I can send. The API gives the web app the jobs for my profile. Not built yet: the letters in the API.
 
 ## Commands
 - `uv sync`: install the project and the dev tools
@@ -10,12 +10,13 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `uv run ruff format`: format (CI runs it with `--check`)
 - `uv run mypy src tests`: type check
 - `uv run pytest -q --cov=cover_letter_agent --cov-branch --cov-fail-under=100`: tests with the coverage gate
-- `uv run cover-letter draft REF | draft --sample | list | show RUN | approve RUN | edit RUN FILE | send-back RUN COMMENT | retry RUN | discard RUN`: the app. The result (letter, list or path) goes to stdout, everything else to stderr. Exit codes: 0 success, 1 the job ad, my profile, my `me.toml` or the settings for the model can't be used, a step failed, the run can't take the command, I haven't reviewed the letter yet or the data folder can't be used, 2 usage error, 130 stopped with Ctrl+C.
+- `uv run cover-letter draft REF | draft --sample | list | show RUN | approve RUN | edit RUN FILE | send-back RUN COMMENT | retry RUN | discard RUN | serve [--port PORT]`: the app. The result (letter, list or path) goes to stdout, everything else to stderr. Exit codes: 0 success, 1 the job ad, my profile, my `me.toml` or the settings for the model can't be used, a step failed, the run can't take the command, I haven't reviewed the letter yet, the data folder can't be used or the API can't start, 2 usage error, 130 stopped with Ctrl+C. Only `serve` ends with 0 after Ctrl+C.
 - `draft REF` takes a real ad from the BA, my profile and my `me.toml`, and asks the model in `.env`. `draft --sample` takes the fictional samples and a fake writer: no model, no network, none of my files.
 - `list` shows every run that is not exported, with its status: `waiting`, `failed` (a step ended with an error) or `unfinished` (it was stopped with Ctrl+C or killed, or it still runs in another window).
 - `approve`, `edit` and `send-back` load my profile and my `me.toml` again. Only the job ad stays as saved. They take every run that has a letter and is not exported.
 - `approve` doesn't export the letter of a failed or stopped run if I haven't reviewed it. It only shows it, and the next `approve` exports it. The same goes for a run saved by older code, because I have never seen its heading. A `retry` of its failed export also only shows the letter.
 - `retry` goes on at the step that failed or was stopped, with the files as the last decision loaded them. Only my signature is read again, because no run saves it. `discard` deletes a run for good. An exported file stays.
+- `serve` starts the API on port 8000 and runs until I press Ctrl+C. I can try it in the browser, on `http://127.0.0.1:8000/docs`. See "The API".
 - Before you try `cover-letter`, set `XDG_DATA_HOME` to a temporary folder. By default it uses `~/.local/share/cover-letter-agent`, which holds my real letters, my `me.toml` and my signature, and `~/.local/share/job-match-mcp`, which holds my real profile. Set it in every shell call: Claude Code's shell forgets exported variables between two calls.
 - Never start `cover-letter` in the repo folder to try it: there it finds my `.env` and uses my key (see "The model"). Start it from the temporary folder too.
 - `draft --sample` works in an empty folder and needs no settings. To try `draft REF` without my files and my key, copy the samples into the temporary folder and start a small stand-in for the model on localhost:
@@ -26,9 +27,10 @@ Status: the workflow runs from draft to export on the command line, with a real 
   cp src/cover_letter_agent/inputs/samples/me.toml "$XDG_DATA_HOME/cover-letter-agent/"
   cp src/cover_letter_agent/inputs/samples/profile.json "$XDG_DATA_HOME/job-match-mcp/"
   cd "$XDG_DATA_HOME"
-  export LLM_BASE_URL=http://localhost:8000/v1 LLM_MODEL=stand-in LLM_API_KEY=none
+  export LLM_BASE_URL=http://localhost:8001/v1 LLM_MODEL=stand-in LLM_API_KEY=none
   uv run --project "$REPO" cover-letter draft REF
   ```
+- To try `serve`, only the sample `profile.json` has to be in the temporary folder, and no model is needed. Always use `--port` with another port than 8000, because my own server can run there, with my real profile. Each `GET /jobs` asks the real job board, for up to 4 searches and 30 ads.
 
 ## The model
 - Any service with an OpenAI-compatible API can write the letters. Three settings pick it: `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`, see `.env.example`. `LLM_MODEL` takes several names, separated by commas: if one model doesn't answer, the next one takes over.
@@ -64,6 +66,25 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - Only a PNG: a phone writes the time and often the place into a JPG, and Typst copies both into the PDF. From a PNG it takes only the pixels. Typst goes by the ending of the file name, so a JPG that is only renamed fails too. A test watches this, because a later version can change it.
 - A picture that can't be read raises `typst.TypstError`. It becomes an `ExportError` that names the file. After I have corrected it, `retry` works.
 
+## The API
+- `GET /jobs` searches with my saved profile, and `GET /jobs/{ref}` gives one job ad. A value in the request (`search_terms`, `where` or `radius_km`) counts only for this request. My saved profile never changes.
+- It is only an adapter: it reads the request, calls `find_jobs` or `job_ad` from job-match-mcp and returns the result. So the web app gets the same jobs as Claude, and nothing is built twice. If a route needs more than a few lines, something is wrong.
+- Import only from `job_match_mcp.args`, `.find`, `.job`, `.limits` and `.results`. `.server` and `.board` load the MCP library, which this app doesn't need. The other modules only serve the MCP server.
+- It listens only on `127.0.0.1`, so nobody else in my network can reach it. It also refuses a request to any other host than `127.0.0.1` or `localhost`. Otherwise a website that I visit could point its own name to my PC and read my data (DNS rebinding).
+- No CORS, which would let a website in my browser read the answers. The server of the Nuxt app will pass the requests on, so the browser never calls this API directly.
+- The expected errors:
+  - 404: there is no such ad, or it is gone.
+  - 409: I have no saved profile, it is damaged, or neither the profile nor the request has a city.
+  - 422: a value in the request is wrong. FastAPI answers this itself, so here `detail` is a list. In the other errors it is a short text.
+  - 502: the job board gave no usable answer. If only a part of a search failed, the answer is a 200, and `counts` says how much is missing.
+- The text in `detail` never holds a path, a URL or a value from my profile or an ad. Only the terminal says which file and which field is wrong. Any other exception is a bug: a 500 without a reason, and the terminal shows the traceback.
+- Each route names its errors in `responses=`. The web app makes its TypeScript types from the OpenAPI schema, so what isn't there doesn't exist for it.
+- Two traps:
+  - If the BA sends an answer in another form, `JobsucheClient` raises a `ValueError` and not a `JobsucheError`. `find_jobs` doesn't expect that, so one odd ad would hide all other jobs. `SafeBoard` turns it into a `JobsucheError`, and the ad only counts as failed. So a route gets the job board only through `SafeBoard`.
+  - `uvicorn.run()` starts its own event loop, so `serve` can't run inside the `asyncio.run()` of the other commands. After Ctrl+C it returns normally. If it can't start, for example because another program uses the port, it raises `SystemExit(3)`, and `serve` turns this into a 1.
+- After Ctrl+C, a running request has 5 more seconds (`STOP_TIMEOUT`), then it is cut off. After a second Ctrl+C, uvicorn cancels `lifespan` in `create_app` and doesn't end it normally. So what must always happen at the end belongs into an `async with` or a `finally`. In both cases the terminal shows a traceback with `CancelledError`. That is no bug.
+- Some reference numbers have a slash, so the route is `/jobs/{ref:path}`. It also takes the URL of every route below it. So a new route under `/jobs/` belongs above it.
+
 ## Workflow rules
 - Propose a plan before editing files. Wait for my approval.
 - After every change run `ruff check`, `ruff format`, `mypy` and `pytest` with the coverage gate. All must pass.
@@ -77,7 +98,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 
 ## Pinned on purpose
 - Python 3.14: everything is tested on 3.14, while uv 0.13 defaults to 3.15. Moving to 3.15 is a change of its own.
-- jobsuche-client and job-match-agent are pinned at tag `v0.1.0` via `[tool.uv.sources]`. Add them with `uv add "git+URL" --tag v0.1.0`, never with `@v0.1.0` in the URL: that fails with "conflicting URLs for package jobsuche-client", because job-match-agent pins it with `tag = "v0.1.0"`.
+- jobsuche-client, job-match-agent and job-match-mcp are pinned at tag `v0.1.0` via `[tool.uv.sources]`. Add them with `uv add "git+URL" --tag v0.1.0`, never with `@v0.1.0` in the URL: that fails with "conflicting URLs for package jobsuche-client", because job-match-agent pins it with `tag = "v0.1.0"`.
 - job-match-agent v0.1.0 ships no `py.typed`, so a mypy override sets `follow_untyped_imports` for it: mypy still checks its code. Drop the override once a tag with `py.typed` is pinned.
 - langgraph 1.x (`>=1.3,<2`) and langgraph-checkpoint-sqlite 3.x (`>=3.2,<4`): checked on Python 3.14 with langgraph 1.3.6. LangGraph's PyPI page lists Python only up to 3.13; `tests/test_smoke.py` shows that it runs on 3.14. Call `ainvoke(..., version="v2")`: it returns a typed object with `.value` and `.interrupts`. Type the config as `RunnableConfig`, or mypy strict rejects the call.
 - typst 0.15 (`>=0.15,<0.16`): another version can lay out the letter in another way. So look at a PDF before you change the version.
@@ -116,7 +137,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - If I press Ctrl+C in the last milliseconds, after the review is saved and before the letter is printed, the run is `waiting`. Then `approve` exports a letter that I haven't seen.
 
 ## Privacy
-- Who gets what: the model gets the job ad, my facts with their places, my languages, the text of the last letter, and my comment or the problems that the check found. The export gets the approved letter, my contact details and my signature. The check gets my contact details too, because it counts the pages. The model sees only the number of pages.
+- Who gets what: the model gets the job ad, my facts with their places, my languages, the text of the last letter, and my comment or the problems that the check found. The export gets the approved letter, my contact details and my signature. The check gets my contact details too, because it counts the pages. The model sees only the number of pages. For `GET /jobs`, the BA gets my search terms, my city and the radius. The API gives these to the web app too, and also which of my skills an ad names and whether my languages are enough for it.
 - My signature goes only to the export, which reads the file itself. No run saves it, and `.gitignore` keeps it out of git.
 - The model never gets my skills, because a letter may only claim what a fact shows. It also never gets my contact details or the rest of my profile (city, roles, education, search terms).
 - `send-back` refuses a letter or a comment that holds my contact details, because both would go to the model.
@@ -135,7 +156,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 `src/cover_letter_agent/`, one job per file:
 - `inputs/job.py`: `Job`, `JobError` and `load_job`, which loads, cleans and cuts the job ad
 - `inputs/me.py`: `Contact`, `Place`, `Me`, `MeError` and `load_me`, which reads and checks `me.toml`. `Place` says where a fact comes from: an employer, own projects, my education or `about_me`.
-- `inputs/load.py`: `Inputs` (job, profile, me), `load_inputs`, `load_sample` and `refresh_inputs`, which loads my two files again for a decision
+- `inputs/load.py`: `Inputs` (job, profile, me), `load_inputs`, `load_sample`, `refresh_inputs`, which loads my two files again for a decision, and `load_saved_profile`, which the API uses too
 - `inputs/samples/`: `job.json`, `profile.json` and `me.toml`, a fictional ad and person. The ad asks for Kubernetes, which the person lacks on purpose.
 - `llm/settings.py`: `load_settings`, which reads the three `LLM_...` settings, and `SettingsError`
 - `llm/client.py`: `OpenAIChat`, which asks the models one after the other until one answers, and `ServiceError`
@@ -155,6 +176,11 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `workflow/steps.py`: `LetterSteps` with the five steps, and `after_check` and `after_review`, which pick the next step
 - `workflow/graph.py`: `build_graph`, only the order of the steps
 - `workflow/runs.py`: `open_runs` and `LetterRuns` (`start`, `get`, `decide`, `retry`, `discard`, `pending`), the only way to the saved runs. It doesn't know which model writes, where my signature and my other files are, or where its lines go: `open_runs` takes a function for each of the four.
+- `api/app.py`: `create_app`, which puts the API together and refuses other hosts. It takes the job board and a function that loads the profile, so that tests can pass their own.
+- `api/jobs.py`: the two routes, and `JobList` and `UsedSearch`, the answer of the first one. `UsedSearch` is the search that was really used, for the search fields of the web app.
+- `api/board.py`: `open_ba`, which opens the real job board, and `SafeBoard`
+- `api/errors.py`: `Problem` (the form of an error) and `add_error_handlers`, which turns the expected errors into answers
+- `api/server.py`: `serve`, which runs the API with the web server uvicorn. It sends uvicorn's line for each request to stderr.
 - `paths.py`: the data folder with `runs.db`, `letters/`, `me.toml` and `signature.png`, and the `profile.json` of job-match-mcp
 - `arguments.py`: `parse_args`, which reads the command line, and one `...Args` class per kind of command
 - `output.py`: what the commands print
@@ -164,7 +190,8 @@ Everything else:
 - `.env.example`: the settings for the model, without a key
 - `tests/conftest.py`: the `anyio_backend` fixture (asyncio), and an autouse fixture for every test. It sets `XDG_DATA_HOME` to `tmp_path`, starts the test in `tmp_path` and removes all `LLM_...` variables, so no test touches my real files or my `.env`.
 - `tests/pdfs.py`: reads the text and the pictures of a PDF for the tests, and has a tiny PNG and JPG as signatures
-- `tests/test_cli.py`: the commands. Fakes replace `JobsucheClient` and the service with the model, so no test needs the network.
+- `tests/ba.py`: for the tests of the API. `FakeBA` is a fake job board. `local_client` asks the API as `localhost`, because a plain `TestClient` calls it `testserver` and gets a 400.
+- `tests/test_cli.py`: the commands. Fakes replace `JobsucheClient` and the service with the model, so no test needs the network. One test starts the real `cover-letter serve`. It has no profile there, so it asks no job board.
 - `tests/test_smoke.py`: the imports, and a LangGraph run that pauses and resumes from a saved file
 - `tests/test_graph.py`: the steps and their order. The other tests are named after the module they test.
 - `.github/workflows/ci.yml`: one job, `checks`, on every push and pull request
