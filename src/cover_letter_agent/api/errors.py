@@ -13,7 +13,12 @@ from job_match_mcp.find import JobBoardDownError, NoPlaceError
 from jobsuche_client import JobsucheError
 from pydantic import BaseModel
 
+from cover_letter_agent.llm.settings import SettingsError
+from cover_letter_agent.workflow.runs import StepError
+
 BOARD_DOWN = "the job board gave no usable answer"
+NO_SETTINGS = "the settings for the model can't be used, the terminal says why"
+NO_PDF = "the PDF can't be made, the terminal says why"
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +55,18 @@ def add_error_handlers(app: FastAPI) -> None:
         if exc.status_code == 404:
             return _answer(404, "there is no such job ad, or it is gone")
         return _answer(502, BOARD_DOWN)
+
+
+def why_it_failed(exc: StepError | SettingsError) -> str:
+    """Why a letter has failed, as the web app may show it.
+
+    The text of a failed export and of a wrong setting can hold a path. So only the
+    terminal gets that one.
+    """
+    if isinstance(exc, StepError) and exc.letter.failed_step != "export":
+        return str(exc)
+    logger.warning("%s", exc)
+    return NO_PDF if isinstance(exc, StepError) else NO_SETTINGS
 
 
 def _answer(status: int, detail: str) -> JSONResponse:
