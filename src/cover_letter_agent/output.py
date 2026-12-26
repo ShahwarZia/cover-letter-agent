@@ -2,8 +2,37 @@
 
 from collections.abc import Sequence
 
+from cover_letter_agent.events import (
+    AsksModel,
+    AsksOnceMore,
+    Corrects,
+    Event,
+    NoAnswer,
+    NoSchema,
+)
 from cover_letter_agent.heading import heading_text
 from cover_letter_agent.workflow.runs import Letter
+
+
+def format_event(event: Event) -> str:
+    """What you see while you wait for a letter."""
+    if isinstance(event, AsksModel):
+        return f"asking {event.model} ..."
+    if isinstance(event, NoAnswer):
+        after = f", next: {event.next_model}" if event.next_model else ""
+        return f"{event.model}: {event.reason}{after}"
+    if isinstance(event, AsksOnceMore):
+        return f"once more in {event.pause:.0f} s: {', '.join(event.models)}"
+    if isinstance(event, NoSchema):
+        return f"{event.model}: takes no JSON schema, once more without it"
+    if isinstance(event, Corrects):
+        problems = "".join(f"\n  {problem}" for problem in event.problems)
+        return (
+            f"the check found problems in version {event.version}, "
+            f"now correcting them:{problems}"
+        )
+    # Only NotCorrected is left.
+    return f"version {event.version} stays as it is: {event.reason}"
 
 
 def format_letter(letter: Letter) -> str:

@@ -21,6 +21,7 @@ from langsmith.utils import tracing_is_enabled
 from pdfs import PNG, count_pictures, pdf_text, squeezed
 from pydantic import ValidationError
 
+from cover_letter_agent.events import Corrects, Event, NotCorrected, Report
 from cover_letter_agent.export.pdf import ExportError, WholeLetter
 from cover_letter_agent.heading import new_subject
 from cover_letter_agent.inputs.job import Job
@@ -41,7 +42,7 @@ from cover_letter_agent.workflow.runs import (
     open_runs,
 )
 from cover_letter_agent.workflow.state import Decision, LetterState, new_state
-from cover_letter_agent.workflow.steps import LetterSteps, Report
+from cover_letter_agent.workflow.steps import LetterSteps
 from cover_letter_agent.writer.fake import FakeWriter
 from cover_letter_agent.writer.prompt import with_facts
 from cover_letter_agent.writer.types import (
@@ -256,8 +257,8 @@ async def test_the_writer_corrects_a_letter_with_a_problem(
     db: Path, letters: Path
 ) -> None:
     writer = AnsweringWriter(FALSE_DRAFT, DRAFT)
-    lines: list[str] = []
-    async with _open_runs(db, letters, writer, report=lines.append) as runs:
+    events: list[Event] = []
+    async with _open_runs(db, letters, writer, report=events.append) as runs:
         letter = await runs.start(SAMPLE)
     assert (letter.status, letter.version, letter.problems) == ("waiting", 2, ())
     assert letter.text == letter_text([part.text for part in DRAFT.paragraphs])
@@ -267,10 +268,7 @@ async def test_the_writer_corrects_a_letter_with_a_problem(
     assert correction == replace(
         draft, previous=with_facts(FALSE_DRAFT.paragraphs), problems=(PROBLEM,)
     )
-    assert lines == [
-        "the check found problems in version 1, now correcting them:",
-        f"  {PROBLEM}",
-    ]
+    assert events == [Corrects(version=1, problems=(PROBLEM,))]
 
 
 async def test_a_letter_of_two_pages_goes_back_without_my_contact_details(
@@ -305,13 +303,13 @@ async def test_if_the_writer_cannot_correct_a_letter_it_waits_with_its_problems(
     db: Path, letters: Path
 ) -> None:
     writer = AnsweringWriter(FALSE_DRAFT, WriterError("HTTP 503"))
-    lines: list[str] = []
-    async with _open_runs(db, letters, writer, report=lines.append) as runs:
+    events: list[Event] = []
+    async with _open_runs(db, letters, writer, report=events.append) as runs:
         letter = await runs.start(SAMPLE)
         assert (letter.status, letter.version) == ("waiting", 1)
         assert letter.paragraphs == FALSE_DRAFT.paragraphs
         assert letter.problems == (PROBLEM,)
-        assert lines[-1] == "version 1 stays as it is: HTTP 503"
+        assert events[-1] == NotCorrected(version=1, reason="HTTP 503")
         exported = await runs.decide(letter.run_id, APPROVE)
     assert (exported.status, exported.version) == ("exported", 1)
 

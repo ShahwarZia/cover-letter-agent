@@ -4,7 +4,7 @@ import json
 import re
 import time
 from asyncio import sleep, timeout
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 
 import httpx
 from job_match_agent.llm.chat import (
@@ -16,6 +16,14 @@ from job_match_agent.llm.chat import (
 )
 from job_match_agent.output import clean
 from pydantic import BaseModel, Field, SecretStr, ValidationError
+
+from cover_letter_agent.events import (
+    AsksModel,
+    AsksOnceMore,
+    NoAnswer,
+    NoSchema,
+    Report,
+)
 
 CONNECT_TIMEOUT = 10.0  # seconds
 ANSWER_TIMEOUT = 120.0  # for one whole answer
@@ -48,7 +56,7 @@ class OpenAIChat:
     """``ChatModel`` for any service with an OpenAI-compatible API.
 
     Takes several models, because free ones are often overloaded. ``report`` gets
-    a line at the start and for each try that failed, so that you see which model
+    an event at the start and for each try that failed, so that you see which model
     you are waiting for.
     """
 
@@ -58,7 +66,7 @@ class OpenAIChat:
         base_url: str,
         models: tuple[str, ...],
         api_key: SecretStr,
-        report: Callable[[str], None],
+        report: Report,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._base_url = base_url
@@ -82,20 +90,20 @@ class OpenAIChat:
         if tools:
             raise ValueError("OpenAIChat takes no tools, because no writer needs them")
         models = self._models
-        self._report(f"asking {models[0]} ...")
+        self._report(AsksModel(models[0]))
         problems: dict[str, _NoAnswerError] = {}
         # Two rounds: all models, and after a pause the overloaded ones once more.
         for pause in (0.0, PAUSE):
             if pause and models:
-                self._report(f"once more in {pause:.0f} s: {', '.join(models)}")
+                self._report(AsksOnceMore(models, pause))
                 await sleep(pause)
             for number, model in enumerate(models, start=1):
                 try:
                     return await self._ask(model, messages, response_format)
                 except _NoAnswerError as exc:
                     problems[model] = exc
-                    after = f", next: {models[number]}" if number < len(models) else ""
-                    self._report(f"{model}: {exc}{after}")
+                    next_model = models[number] if number < len(models) else None
+                    self._report(NoAnswer(model, str(exc), next_model))
             models = tuple(model for model in models if problems[model].overloaded)
 
         reasons = ", ".join(f"{model}: {exc}" for model, exc in problems.items())
@@ -137,7 +145,7 @@ class OpenAIChat:
         response = await self._post(body | {"response_format": _format(schema)})
         if not _refuses_the_schema(response):
             return response
-        self._report(f"{model}: takes no JSON schema, once more without it")
+        self._report(NoSchema(model))
         self._without_schema.add(model)
         return await self._post(body)
 

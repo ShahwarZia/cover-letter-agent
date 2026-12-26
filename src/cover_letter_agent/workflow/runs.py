@@ -12,6 +12,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import Command
 from langsmith import tracing_context
 
+from cover_letter_agent.events import Report
 from cover_letter_agent.export.pdf import ExportError
 from cover_letter_agent.export.signature import PickSignature
 from cover_letter_agent.heading import new_recipient
@@ -26,7 +27,7 @@ from cover_letter_agent.workflow.state import (
     new_heading,
     new_state,
 )
-from cover_letter_agent.workflow.steps import MAX_FIXES, LetterSteps, Report
+from cover_letter_agent.workflow.steps import MAX_FIXES, LetterSteps
 from cover_letter_agent.writer.types import Paragraph, PickWriter, WriterError
 
 # failed: a step ended with an error.
@@ -381,7 +382,7 @@ async def open_runs(
 ) -> AsyncGenerator[LetterRuns]:
     """Opens the file with the saved runs. A missing file is created.
 
-    ``report`` gets some lines when the writer has to correct a letter. Raises
+    ``report`` gets an event when the writer has to correct a letter. Raises
     ``DataFolderError``.
     """
     try:

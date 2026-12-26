@@ -16,6 +16,13 @@ from job_match_agent.llm.chat import (
 from job_match_agent.llm.ollama import OllamaChat
 from pydantic import SecretStr
 
+from cover_letter_agent.events import (
+    AsksModel,
+    AsksOnceMore,
+    Event,
+    NoAnswer,
+    NoSchema,
+)
 from cover_letter_agent.llm.client import OpenAIChat, ServiceError
 
 pytestmark = pytest.mark.anyio
@@ -45,12 +52,12 @@ def _openai_error(status: int, message: str) -> httpx.Response:
 
 
 class Service:
-    """Gives the prepared answers in turn. Records the requests and the reports."""
+    """Gives the prepared answers in turn. Records the requests and the events."""
 
     def __init__(self, *answers: httpx.Response | Exception) -> None:
         self._answers = iter(answers)
         self.requests: list[httpx.Request] = []
-        self.reports: list[str] = []
+        self.events: list[Event] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -64,7 +71,7 @@ class Service:
             base_url="https://llm.example/v1beta/openai",
             models=models,
             api_key=SecretStr(key),
-            report=self.reports.append,
+            report=self.events.append,
             transport=httpx.MockTransport(self),
         )
 
@@ -91,10 +98,11 @@ def pauses(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 
 
 async def _error(service: Service, *models: str) -> str:
-    """The message of the error. Not even its traceback shows a secret."""
+    """The message of the error. No event and no traceback shows a secret."""
     with pytest.raises(ServiceError) as caught:
         await service.client(*models).chat(MESSAGES, response_format=SCHEMA)
-    shown = "".join([*service.reports, *traceback.format_exception(caught.value)])
+    events = map(str, service.events)  # with all their values
+    shown = "".join([*events, *traceback.format_exception(caught.value)])
     for secret in (KEY[:4], KEY[-4:], "Werkstätten", "seit 2022"):
         assert secret not in shown
     return str(caught.value)
@@ -128,7 +136,7 @@ async def test_the_request_and_the_answer() -> None:
     ]
     assert result.message == AssistantMessage(content=LETTER)
     assert (result.prompt_tokens, result.output_tokens) == (700, 90)
-    assert service.reports == ["asking first ..."]
+    assert service.events == [AsksModel("first")]
 
 
 async def test_without_a_schema_the_answer_can_be_any_text() -> None:
@@ -175,14 +183,17 @@ async def test_the_next_model_takes_over(answer: httpx.Response, problem: str) -
     )
     assert result.message.content == LETTER
     assert service.asked == ["first", "second"]
-    assert service.reports == ["asking first ...", f"first: {problem}, next: second"]
+    assert service.events == [
+        AsksModel("first"),
+        NoAnswer("first", problem, next_model="second"),
+    ]
 
 
 async def test_a_model_that_never_answers_is_left_after_the_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("cover_letter_agent.llm.client.ANSWER_TIMEOUT", 0.01)
-    reports: list[str] = []
+    events: list[Event] = []
 
     async def answer(request: httpx.Request) -> httpx.Response:
         if json.loads(request.content)["model"] == "first":
@@ -193,11 +204,13 @@ async def test_a_model_that_never_answers_is_left_after_the_timeout(
         base_url="https://llm.example/v1",
         models=("first", "second"),
         api_key=SecretStr(KEY),
-        report=reports.append,
+        report=events.append,
         transport=httpx.MockTransport(answer),
     )
     await client.chat(MESSAGES)
-    assert reports[1:] == ["first: no answer within 0 s, next: second"]
+    assert events[1:] == [
+        NoAnswer("first", "no answer within 0 s", next_model="second")
+    ]
 
 
 async def test_only_the_overloaded_models_are_asked_again(pauses: list[float]) -> None:
@@ -211,13 +224,13 @@ async def test_only_the_overloaded_models_are_asked_again(pauses: list[float]) -
     await service.client("a", "b", "c").chat(MESSAGES, response_format=SCHEMA)
     assert service.asked == ["a", "b", "c", "a", "c"]
     assert pauses == [10.0]
-    assert service.reports == [
-        "asking a ...",
-        "a: HTTP 503, next: b",
-        "b: HTTP 404, next: c",
-        "c: HTTP 429",
-        "once more in 10 s: a, c",
-        "a: HTTP 503, next: c",
+    assert service.events == [
+        AsksModel("a"),
+        NoAnswer("a", "HTTP 503", next_model="b"),
+        NoAnswer("b", "HTTP 404", next_model="c"),
+        NoAnswer("c", "HTTP 429", next_model=None),
+        AsksOnceMore(("a", "c"), pause=10.0),
+        NoAnswer("a", "HTTP 503", next_model="c"),
     ]
 
 
@@ -326,10 +339,7 @@ async def test_a_model_that_takes_no_schema_is_asked_without_it() -> None:
     client = service.client("first", "second")
     result = await client.chat(MESSAGES, response_format=SCHEMA)
     assert result.message.content == LETTER
-    assert service.reports == [
-        "asking first ...",
-        "first: takes no JSON schema, once more without it",
-    ]
+    assert service.events == [AsksModel("first"), NoSchema("first")]
 
     # From now on it is asked without one at once.
     await client.chat(MESSAGES, response_format=SCHEMA)

@@ -1,12 +1,47 @@
 import pytest
 
+from cover_letter_agent.events import (
+    AsksModel,
+    AsksOnceMore,
+    Corrects,
+    Event,
+    NoAnswer,
+    NoSchema,
+    NotCorrected,
+)
 from cover_letter_agent.inputs.job import Job
-from cover_letter_agent.output import format_letter, format_list, format_status
+from cover_letter_agent.output import (
+    format_event,
+    format_letter,
+    format_list,
+    format_status,
+)
 from cover_letter_agent.workflow.runs import Letter
 from cover_letter_agent.writer.types import Paragraph
 
 WITH_FACTS = Paragraph(facts=("F13", "F15"), text="Text")
 WITHOUT_FACTS = Paragraph(facts=(), text="Text")
+
+
+@pytest.mark.parametrize(
+    ("event", "text"),
+    [
+        (AsksModel("first"), "asking first ..."),
+        (NoAnswer("first", "HTTP 503", "second"), "first: HTTP 503, next: second"),
+        (NoAnswer("second", "HTTP 503", None), "second: HTTP 503"),
+        (AsksOnceMore(("first", "second"), 10.0), "once more in 10 s: first, second"),
+        (NoSchema("first"), "first: takes no JSON schema, once more without it"),
+        (
+            Corrects(1, ("the letter needs 2 pages", "paragraph 1: ...")),
+            "the check found problems in version 1, now correcting them:\n"
+            "  the letter needs 2 pages\n"
+            "  paragraph 1: ...",
+        ),
+        (NotCorrected(1, "HTTP 503"), "version 1 stays as it is: HTTP 503"),
+    ],
+)
+def test_what_i_see_while_i_wait_for_a_letter(event: Event, text: str) -> None:
+    assert format_event(event) == text
 
 
 @pytest.mark.parametrize(

@@ -51,6 +51,7 @@ from cover_letter_agent.arguments import (
     ShowArgs,
     parse_args,
 )
+from cover_letter_agent.events import Event
 from cover_letter_agent.export.signature import find_signature
 from cover_letter_agent.inputs.job import Job, JobError
 from cover_letter_agent.inputs.load import (
@@ -65,6 +66,7 @@ from cover_letter_agent.llm.client import OpenAIChat
 from cover_letter_agent.llm.settings import SettingsError, load_settings
 from cover_letter_agent.output import (
     format_changed,
+    format_event,
     format_letter,
     format_list,
     format_status,
@@ -224,8 +226,8 @@ def _pick_signature(job: Job) -> Path | None:
     return None if job.ref == SAMPLE_REF else find_signature(signature_file())
 
 
-def _report(line: str) -> None:
-    print(line, file=sys.stderr)
+def _report(event: Event) -> None:
+    print(format_event(event), file=sys.stderr)
 
 
 def _print_result(letter: Letter) -> None:
