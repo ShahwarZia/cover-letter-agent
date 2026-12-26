@@ -30,7 +30,7 @@ async def load_inputs(
 
     The two files come first, so that a typo in them costs no request.
     """
-    profile = _load_profile(profile_file)
+    profile = load_saved_profile(profile_file)
     me = load_me(me_file)
     job = await load_job(ref, source)
     return Inputs(job=job, profile=profile, me=me)
@@ -54,11 +54,12 @@ def refresh_inputs(inputs: Inputs, profile_file: Path, me_file: Path) -> Inputs:
     if inputs.job.ref == SAMPLE_REF:
         return inputs
     return Inputs(
-        job=inputs.job, profile=_load_profile(profile_file), me=load_me(me_file)
+        job=inputs.job, profile=load_saved_profile(profile_file), me=load_me(me_file)
     )
 
 
-def _load_profile(file: Path) -> Profile:
+def load_saved_profile(file: Path) -> Profile:
+    """The profile that job-match-mcp has saved. Raises ``ProfileError``."""
     # Without this check, load_profile would name a command of job-match-agent,
     # but this profile comes from job-match-mcp.
     if not file.exists():
