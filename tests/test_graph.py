@@ -73,14 +73,14 @@ async def test_the_approved_text_is_exported(
 async def test_an_edit_is_checked_and_reviewed_again(
     graph: LetterGraph, exported: Path
 ) -> None:
-    my_text = "Schöne Grüße " * 151
+    my_text = "Schöne Grüße\n" * 60
     await _start(graph)
 
     state = await _decide(graph, Decision(action="edit", text=my_text))
 
     assert await _in_review(graph) == [my_text]
     assert state["version"] == 2
-    assert state["problems"] == ["302 words, more than the limit of 300"]
+    assert state["problems"] == ["the letter needs 2 pages"]
     assert not exported.parent.exists()
 
     # A problem doesn't block the approval.

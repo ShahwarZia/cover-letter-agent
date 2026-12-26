@@ -112,7 +112,7 @@ def test_a_correction_adds_the_problems_and_the_facts_of_each_paragraph() -> Non
         previous=with_facts(paragraphs),
         problems=(
             "paragraph 1: the number 2018 is not in any fact of Muster Web",
-            "301 words, more than the limit of 300",
+            "the letter needs 2 pages",
         ),
     )
     assert user_prompt(request) == (
@@ -127,7 +127,7 @@ def test_a_correction_adds_the_problems_and_the_facts_of_each_paragraph() -> Non
         "</letter>\n\n"
         "This letter goes back to you. A program checked it and found these problems:\n"
         "- paragraph 1: the number 2018 is not in any fact of Muster Web\n"
-        "- 301 words, more than the limit of 300\n"
+        "- the letter needs 2 pages\n"
         "Correct only these problems. Keep every other sentence word for word, and add "
         "nothing new. If another fact shows what a paragraph says, add the ID of that "
         "fact to the paragraph. If no fact shows it, write only what the facts say, or "

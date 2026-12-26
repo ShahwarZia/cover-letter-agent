@@ -21,7 +21,7 @@ from langsmith.utils import tracing_is_enabled
 from pdfs import pdf_text, squeezed
 from pydantic import ValidationError
 
-from cover_letter_agent.export.pdf import ExportError
+from cover_letter_agent.export.pdf import ExportError, WholeLetter
 from cover_letter_agent.heading import new_subject
 from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.inputs.load import Inputs, load_sample
@@ -268,6 +268,21 @@ async def test_the_writer_corrects_a_letter_with_a_problem(
         "the check found problems in version 1, now correcting them:",
         f"  {PROBLEM}",
     ]
+
+
+async def test_a_letter_of_two_pages_goes_back_without_my_contact_details(
+    db: Path, letters: Path
+) -> None:
+    """The check needs them to count the pages, but the writer gets only the number."""
+    long_text = Paragraph(facts=("F1",), text="Ich baue Webanwendungen.\n" * 40)
+    writer = AnsweringWriter(Draft(paragraphs=(long_text,), gaps=()), DRAFT)
+    async with _open_runs(db, letters, writer) as runs:
+        letter = await runs.start(SAMPLE)
+    assert (letter.version, letter.problems) == (2, ())
+    _, correction = writer.requests
+    assert correction.problems == ("the letter needs 2 pages",)
+    for value in SAMPLE.me.contact.model_dump().values():
+        assert value not in repr(writer.requests)
 
 
 async def test_each_new_draft_is_corrected_only_once(db: Path, letters: Path) -> None:
@@ -668,7 +683,7 @@ async def test_an_edited_letter_waits_again_with_its_problems(
     db: Path, letters: Path
 ) -> None:
     """It has no facts and no gaps any more, because the text is mine now."""
-    my_text = "Wort " * 301
+    my_text = "Zeile\n" * 60
     async with _open_runs(db, letters, FakeWriter()) as runs:
         letter = await runs.start(SAMPLE)
         edited = await runs.decide(letter.run_id, Decision(action="edit", text=my_text))
@@ -678,7 +693,7 @@ async def test_an_edited_letter_waits_again_with_its_problems(
         status="waiting",
         version=2,
         text=my_text,
-        problems=("301 words, more than the limit of 300",),
+        problems=("the letter needs 2 pages",),
         path="",
         recipient=letter.recipient,
         subject=letter.subject,
@@ -751,7 +766,7 @@ async def test_an_edit_of_the_heading_is_no_review_of_the_text(
 
     checks = iter([True, False])  # the one after the edit breaks
 
-    def breaks_later(text: str) -> list[str]:
+    def breaks_later(letter: WholeLetter) -> list[str]:
         if next(checks):
             return []
         raise RuntimeError("the check broke")
@@ -961,10 +976,10 @@ async def test_if_a_file_cannot_be_used_a_failed_or_stopped_run_stays_as_it_is(
 async def test_a_letter_whose_check_failed_is_checked_before_a_decision(
     db: Path, letters: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(text: str) -> list[str]:
+    def broken(letter: WholeLetter) -> list[str]:
         raise RuntimeError("the check broke")
 
-    long_text = Decision(action="edit", text="Wort " * 301)
+    long_text = Decision(action="edit", text="Zeile\n" * 60)
     async with _open_runs(db, letters, FakeWriter()) as runs:
         letter = await runs.start(SAMPLE)
         with monkeypatch.context() as patch:
@@ -979,7 +994,7 @@ async def test_a_letter_whose_check_failed_is_checked_before_a_decision(
             assert await runs.get(letter.run_id) == failed
         exported = await runs.decide(letter.run_id, APPROVE)
     assert exported.status == "exported"
-    assert exported.problems == ("301 words, more than the limit of 300",)
+    assert exported.problems == ("the letter needs 2 pages",)
 
 
 @pytest.mark.parametrize("bug", [RuntimeError("the writer broke"), TimeoutError()])

@@ -544,12 +544,12 @@ def test_edit_prints_the_problems_and_what_comes_next(
     run_id: str, tmp_path: Path, capsys: Capsys
 ) -> None:
     file = tmp_path / "letter.txt"
-    file.write_text("Wort " * 301, encoding="utf-8")
+    file.write_text("Zeile\n" * 60, encoding="utf-8")
 
     assert main(["edit", run_id, str(file)]) == 0
     assert capsys.readouterr().err == (
         f"\nrun {run_id}, version 2: waiting for your decision\njob: {JOB}\n"
-        f"{CHECK_ADDRESS}problem: 301 words, more than the limit of 300\n"
+        f"{CHECK_ADDRESS}problem: the letter needs 2 pages\n"
         f"{_next_commands(run_id)}"
     )
     assert main(["list"]) == 0

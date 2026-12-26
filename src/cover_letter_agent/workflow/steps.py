@@ -7,8 +7,14 @@ from pathlib import Path
 from langgraph.types import interrupt
 
 from cover_letter_agent.claims.compare import false_claims
-from cover_letter_agent.export.pdf import ExportError, letter_pdf, pdf_name
+from cover_letter_agent.export.pdf import (
+    ExportError,
+    WholeLetter,
+    letter_pdf,
+    pdf_name,
+)
 from cover_letter_agent.inputs.load import Inputs
+from cover_letter_agent.inputs.me import Contact
 from cover_letter_agent.letter import letter_text, only_paragraphs
 from cover_letter_agent.workflow.checks import find_problems
 from cover_letter_agent.workflow.state import Answer, LetterState, new_heading
@@ -48,12 +54,16 @@ class LetterSteps:
 
         A run saved by older code has no heading, and gets it here: this step runs
         before each review, so a run without a heading has never shown it to you.
+
+        Counting the pages needs your contact details. The writer never gets them, only
+        the number of pages.
         """
         inputs = Inputs.model_validate(state["inputs"])
         heading: LetterState = {} if "subject" in state else new_heading(inputs.job)
+        letter = _whole_letter(state | heading, inputs.me.contact)
         return heading | {
             "problems": [
-                *find_problems(state["text"]),
+                *find_problems(letter),
                 *false_claims(_paragraphs(state), inputs, date.today()),
             ]
         }
@@ -115,9 +125,7 @@ class LetterSteps:
     async def export(self, state: LetterState) -> LetterState:
         """Raises ``ExportError``. Only adds your contact details and the date."""
         contact = Inputs.model_validate(state["inputs"]).me.contact
-        pdf = letter_pdf(
-            contact, state["recipient"], state["subject"], state["text"], date.today()
-        )
+        pdf = letter_pdf(_whole_letter(state, contact))
         folder = self._letters / state["run_id"]
         path = folder / pdf_name(contact.name)
         try:
@@ -169,6 +177,17 @@ def _changed(old: Inputs, new: Inputs) -> list[str]:
 
 def _paragraphs(state: LetterState) -> list[Paragraph]:
     return [Paragraph.model_validate(saved) for saved in state.get("paragraphs", [])]
+
+
+def _whole_letter(state: LetterState, contact: Contact) -> WholeLetter:
+    """One function for the check and the export, so that both lay out the same."""
+    return WholeLetter(
+        contact=contact,
+        recipient=state["recipient"],
+        subject=state["subject"],
+        text=state["text"],
+        day=date.today(),
+    )
 
 
 def after_check(state: LetterState) -> str:

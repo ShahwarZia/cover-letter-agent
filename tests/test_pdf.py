@@ -7,10 +7,14 @@ import pytest
 from pdfs import squeezed
 from pypdf import PdfReader
 
-from cover_letter_agent.export.pdf import ExportError, letter_pdf, pdf_name
+from cover_letter_agent.export.pdf import (
+    ExportError,
+    WholeLetter,
+    count_pages,
+    letter_pdf,
+    pdf_name,
+)
 from cover_letter_agent.inputs.me import Contact
-from cover_letter_agent.letter import letter_text
-from cover_letter_agent.workflow.checks import MAX_WORDS
 
 CONTACT = Contact(
     name="Mara Beispiel",
@@ -23,14 +27,17 @@ RECIPIENT = ("Müller & Söhne GmbH", "Beispielallee 5", "10117 Berlin")
 SUBJECT = ("Bewerbung als Entwicklerin für Web", "Referenznummer 10000-1234567890-S")
 
 
-def _read(text: str, recipient: Sequence[str] = RECIPIENT) -> PdfReader:
-    day = date(2026, 3, 9)
-    return PdfReader(BytesIO(letter_pdf(CONTACT, recipient, SUBJECT, text, day)))
+def _letter(text: str, recipient: Sequence[str] = RECIPIENT) -> WholeLetter:
+    return WholeLetter(CONTACT, recipient, SUBJECT, text, date(2026, 3, 9))
+
+
+def _read(letter: WholeLetter) -> PdfReader:
+    return PdfReader(BytesIO(letter_pdf(letter)))
 
 
 def _text(text: str) -> str:
     """What stands between the subject and the name at the end."""
-    [page] = _read(text).pages
+    [page] = _read(_letter(text)).pages
     letter = page.extract_text().partition(SUBJECT[1])[2].strip()
     assert letter.endswith(CONTACT.name)
     return letter.removesuffix(CONTACT.name).strip()
@@ -42,7 +49,7 @@ def test_the_pdf_holds_the_whole_letter_on_one_page() -> None:
         "für große Straßen in Köln baue ich gern Übersichten.\n\n"
         "Mit freundlichen Grüßen"
     )
-    reader = _read(text)
+    reader = _read(_letter(text))
     [page] = reader.pages
     assert squeezed(page.extract_text()) == squeezed(
         "Mara Beispiel"
@@ -78,16 +85,21 @@ def test_a_tab_keeps_two_words_apart() -> None:
 
 
 def test_a_letter_without_a_company_is_fine() -> None:
-    [page] = _read("Guten Tag", recipient=()).pages
+    [page] = _read(_letter("Guten Tag", recipient=())).pages
     assert "Guten Tag" in page.extract_text()
 
 
-def test_a_normal_letter_at_the_limit_of_words_fits_on_one_page() -> None:
-    """Many short paragraphs or a very long title can still need a second one."""
-    paragraph = "Ich spreche fließend Deutsch und sehr gut Englisch. " * 9
-    text = letter_text([paragraph] * 4)
-    assert len(text.split()) > MAX_WORDS  # just above it
-    assert len(_read(text).pages) == 1
+@pytest.mark.parametrize(("lines", "pages"), [(10, 1), (60, 2), (120, 3)])
+def test_the_count_is_the_number_of_pages_in_the_pdf(lines: int, pages: int) -> None:
+    letter = _letter("Zeile\n" * lines)
+    assert len(_read(letter).pages) == pages
+    assert count_pages(letter) == pages
+
+
+def test_the_count_leaves_space_for_a_signature() -> None:
+    letter = _letter("Zeile\n" * 29)
+    assert len(_read(letter).pages) == 1  # it just fits, but only without one
+    assert count_pages(letter) == 2
 
 
 def test_a_typst_error_is_an_export_error(
@@ -97,7 +109,7 @@ def test_a_typst_error_is_an_export_error(
     layout.write_text("#let x = (")
     monkeypatch.setattr("cover_letter_agent.export.pdf.LAYOUT", layout)
     with pytest.raises(ExportError, match="^Typst can't make the PDF: unclosed del"):
-        _read("Guten Tag")
+        letter_pdf(_letter("Guten Tag"))
 
 
 @pytest.mark.parametrize(
