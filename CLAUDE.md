@@ -2,7 +2,7 @@
 
 A LangGraph workflow that drafts a cover letter for a BA job ad from my own facts, checks the draft in code, pauses for my review, and exports the letter only after I approve. A FastAPI layer follows in this repo; the Nuxt frontend is a separate repo.
 
-Status: the workflow runs from draft to export on the command line, with a real job ad, my profile and my facts. A model writes the letter, and the code compares it with my facts. If it finds problems, the model gets one try to correct them. Not built yet: the export as DOCX and the FastAPI layer.
+Status: the workflow runs from draft to export on the command line, with a real job ad, my profile and my facts. A model writes the letter, and the code compares it with my facts. If it finds problems, the model gets one try to correct them. The export is a PDF that I can send. Not built yet: the FastAPI layer.
 
 ## Commands
 - `uv sync`: install the project and the dev tools
@@ -14,9 +14,9 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `draft REF` takes a real ad from the BA, my profile and my `me.toml`, and asks the model in `.env`. `draft --sample` takes the fictional samples and a fake writer: no model, no network, none of my files.
 - `list` shows every run that is not exported, with its status: `waiting`, `failed` (a step ended with an error) or `unfinished` (it was stopped with Ctrl+C or killed, or it still runs in another window).
 - `approve`, `edit` and `send-back` load my profile and my `me.toml` again. Only the job ad stays as saved. They take every run that has a letter and is not exported.
-- `approve` doesn't export the letter of a failed or stopped run if I haven't reviewed it. It only shows it, and the next `approve` exports it.
-- `retry` goes on at the step that failed or was stopped, with the files as the last decision loaded them. `discard` deletes a run for good. An exported file stays.
-- Before you try `cover-letter`, set `XDG_DATA_HOME` to a temporary folder. By default it uses `~/.local/share/cover-letter-agent`, which holds my real letters and my `me.toml`, and `~/.local/share/job-match-mcp`, which holds my real profile. Set it in every shell call: Claude Code's shell forgets exported variables between two calls.
+- `approve` doesn't export the letter of a failed or stopped run if I haven't reviewed it. It only shows it, and the next `approve` exports it. The same goes for a run saved by older code, because I have never seen its heading. A `retry` of its failed export also only shows the letter.
+- `retry` goes on at the step that failed or was stopped, with the files as the last decision loaded them. Only my signature is read again, because no run saves it. `discard` deletes a run for good. An exported file stays.
+- Before you try `cover-letter`, set `XDG_DATA_HOME` to a temporary folder. By default it uses `~/.local/share/cover-letter-agent`, which holds my real letters, my `me.toml` and my signature, and `~/.local/share/job-match-mcp`, which holds my real profile. Set it in every shell call: Claude Code's shell forgets exported variables between two calls.
 - Never start `cover-letter` in the repo folder to try it: there it finds my `.env` and uses my key (see "The model"). Start it from the temporary folder too.
 - `draft --sample` works in an empty folder and needs no settings. To try `draft REF` without my files and my key, copy the samples into the temporary folder and start a small stand-in for the model on localhost:
   ```sh
@@ -37,10 +37,32 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - Never call the real service: my key allows only about 20 requests a day. Tests use `httpx.MockTransport`.
 - A new letter asks for two answers at most: the draft and one correction (`MAX_FIXES`). Each of them can take several requests if a model doesn't answer.
 
+## The heading
+- It stands above the text: the company with its address after "An:", and the subject after "Betreff:". Both come from the ad when a run starts, so I review them too. After that only an `edit` changes them. The model never writes them.
+- `LetterState` has them as two fields, `recipient` and `subject`, because the web app will show them as a form.
+- `show RUN > letter.txt` writes it into the file, and `edit RUN letter.txt` reads it again. It ends at the first empty line. A line without a label belongs to the label above it. If the first line has no label, all of the file is text. What the file doesn't have stays as it was. An empty "An:" is fine, an empty "Betreff:" is an error.
+- If I change only the heading, the text is still the model's. So its paragraphs with their facts stay, and the review still shows them.
+- The address is only the place of work, because the BA sends no address of the company. So the review asks me to check it until I change the lines after "An:". An ad with several places gives no address.
+- The subject is the title without "(m/w/d)" and its variants. The rest of a messy title stays, because I see it and can correct it.
+
 ## The check
 - `claims/` compares the words of each paragraph with my facts: numbers, lengths of time, technologies, employers, and "entwickelt" with "mitentwickelt". `compare.py` says which facts count for which sentence.
 - It can't find a false claim without one of these, for example "Ich habe ein Team geleitet". So my review stays the last check.
+- `find_problems` counts the pages: it lays out the letter like the export does. Pages and not words, because the same number of words can need one page or two. It leaves space for a signature, so without one it can report a letter that just fits. If Typst fails here, it reports nothing, because the export will say it.
 - A problem in the model's letter starts one correction. No problem ever blocks an approval.
+
+## The PDF
+- `approve` writes `letters/RUN/Anschreiben_NAME.pdf` in the data folder. The company sees the file name, so it has my name in it and not the ID of the run.
+- No DOCX on purpose: it would be a second layout, and a changed Word file skips the check and my approval.
+- Typst makes the PDF, a program that turns a layout and data into a document. The package `typst` holds the whole program. The layout is `export/letter.typ`.
+- The letter goes in as JSON, so `#let x = 1` in it is only text. Never build Typst code from strings: Typst would run it.
+- Use `typst.Compiler`, not `typst.compile()`: mypy rejects that one with our arguments. Its type also promises `bytes`, but with `format="svg"` several pages come as a list. `count_pages` needs this list.
+- Typst loads only our own font, Source Sans 3. With the fonts of the PC, the letter would look different on each one. The font has its own license, the SIL Open Font License, so `OFL.txt` must stay next to it.
+- If the font doesn't have a sign, for example an emoji in a job title, the PDF shows a box with a cross. Nothing reports it. An `edit` can take the sign out.
+- No ligatures (two letters drawn as one), because job portals read the text by machine.
+- `signature.png` next to `me.toml` goes above my name. Without it, the space stays empty.
+- Only a PNG: a phone writes the time and often the place into a JPG, and Typst copies both into the PDF. From a PNG it takes only the pixels. Typst goes by the ending of the file name, so a JPG that is only renamed fails too. A test watches this, because a later version can change it.
+- A picture that can't be read raises `typst.TypstError`. It becomes an `ExportError` that names the file. After I have corrected it, `retry` works.
 
 ## Workflow rules
 - Propose a plan before editing files. Wait for my approval.
@@ -58,11 +80,13 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - jobsuche-client and job-match-agent are pinned at tag `v0.1.0` via `[tool.uv.sources]`. Add them with `uv add "git+URL" --tag v0.1.0`, never with `@v0.1.0` in the URL: that fails with "conflicting URLs for package jobsuche-client", because job-match-agent pins it with `tag = "v0.1.0"`.
 - job-match-agent v0.1.0 ships no `py.typed`, so a mypy override sets `follow_untyped_imports` for it: mypy still checks its code. Drop the override once a tag with `py.typed` is pinned.
 - langgraph 1.x (`>=1.3,<2`) and langgraph-checkpoint-sqlite 3.x (`>=3.2,<4`): checked on Python 3.14 with langgraph 1.3.6. LangGraph's PyPI page lists Python only up to 3.13; `tests/test_smoke.py` shows that it runs on 3.14. Call `ainvoke(..., version="v2")`: it returns a typed object with `.value` and `.interrupts`. Type the config as `RunnableConfig`, or mypy strict rejects the call.
+- typst 0.15 (`>=0.15,<0.16`): another version can lay out the letter in another way. So look at a PDF before you change the version.
 - Change none of these without asking.
 
 ## LangGraph
 - Only an approved review leads to `export`. An edit is not an approval: it goes back to `check` and `review`.
 - If `check` finds problems, `fix` lets the model correct the letter, and then `check` runs again. `fixes` counts this for each draft, up to `MAX_FIXES`. My own text has no paragraphs, so `fix` never changes it. Only a `send-back` gives it to the model.
+- An `edit` must set `fixes` to `MAX_FIXES`. If I change only the heading, the model's paragraphs stay. If my facts have changed too, `check` can find a problem in them, and `fix` would change a letter that I have just edited.
 - `fix` is a step of its own, because LangGraph saves after each step: if the correction fails or I press Ctrl+C, the draft is still there. If no model answers, `fix` catches the `WriterError`, and I review the draft with its problems.
 - A step that calls `interrupt()` runs again from its top on resume. So no model call, file write or other side effect above `interrupt()` in the same step.
 - Resuming a run that is not paused raises no error: an unknown run starts from the top, and a finished run ignores the answer. Before a resume, check that `(await graph.aget_state(config)).interrupts` is not empty. `LetterRuns.decide()` does this, so resume only through it.
@@ -72,7 +96,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `ainvoke(None, config)` runs the failed or stopped step again and nothing before it. On a waiting or an exported run it does nothing and raises no error, so check the status first. Never pass an `update` with a retry: if that retry fails too, the next one raises `InvalidUpdateError`, even without an `update`.
 - `(await graph.aget_state(config)).tasks` holds the error of a failed step as text. Use it only to see that a step failed. Never show the text: after a bug it can quote values from `me.toml`.
 - A step announces an expected failure with `WriterError` or `ExportError`. `LetterRuns` turns these two into a `StepError`. Any other exception is a bug and keeps its traceback, so don't catch `OSError` in the CLI: a `TimeoutError` from a writer is one too.
-- `LetterRuns._back_to_review()` puts a failed or stopped run back at its review: `aupdate_state(...)`, then `ainvoke(None, config)`. The update has four traps:
+- `LetterRuns._back_to_review()` puts a failed or stopped run back at its review, and also an old run without a heading: `aupdate_state(...)`, then `ainvoke(None, config)`. The update has four traps:
   - `as_node="draft"`, not `"check"`: that skips `check`, and if `check` itself failed, the letter would reach the review without a check.
   - `fixes` must be `MAX_FIXES`. Otherwise `check` can lead to `fix`, and my decision meets a new letter that I have never seen.
   - It must hold the whole state from `aget_state()`. LangGraph saves what a step returns a moment before it saves the whole run. If a run is stopped in between, `show` prints the new letter, but `aupdate_state` drops it and takes the old one.
@@ -80,6 +104,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `saver.adelete_thread(run_id)` doesn't create missing tables. So look the run up first, with `saver.aget_tuple(config)`. That also works for a run that newer code can't read.
 - A waiting run outlives the code that saved it. So a new field in `Job`, `Paragraph`, `Contact`, `Me` or `Inputs` needs a default, and no field is renamed or removed. Otherwise (tested) a change in `Job` or `Paragraph` makes `cover-letter list` fail for all runs. A change in the other three doesn't show in `list`, but then the run takes no decision any more. Such a run can only be discarded, and I need its ID from elsewhere if `list` fails.
 - An old run also lacks each field that `LetterState` got later. So a step reads such a field with `state.get()`. `LetterRuns.get()` takes the missing ones from `new_state()`.
+- The heading of an old run is different: `check` adds it, because this step runs before each review. Only the saved state shows whether I can have seen it (`_lacks_heading`). `Letter` doesn't, because `get()` fills it in there.
 - In `src/`, call `ainvoke` and `aupdate_state` only inside `tracing_context(enabled=False)`: if tracing is ever on, LangGraph would send the letter to LangSmith. So far only `LetterRuns._run()` and `LetterRuns._back_to_review()` call them.
 - `saver.alist(None)` yields the saves of all runs, the newest first, and holds the saver's lock until it is done. Collect the run IDs first and read the runs afterwards, or the program hangs.
 - The first save of a run holds no values yet. Whether a run exists shows in `snapshot.created_at`, not in `snapshot.values`.
@@ -91,19 +116,20 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - If I press Ctrl+C in the last milliseconds, after the review is saved and before the letter is printed, the run is `waiting`. Then `approve` exports a letter that I haven't seen.
 
 ## Privacy
-- Who gets what: the model gets the job ad, my facts with their places, my languages, the last letter, and my comment or the problems that the check found. The export gets the approved text and my contact details.
+- Who gets what: the model gets the job ad, my facts with their places, my languages, the text of the last letter, and my comment or the problems that the check found. The export gets the approved letter, my contact details and my signature. The check gets my contact details too, because it counts the pages. The model sees only the number of pages.
+- My signature goes only to the export, which reads the file itself. No run saves it, and `.gitignore` keeps it out of git.
 - The model never gets my skills, because a letter may only claim what a fact shows. It also never gets my contact details or the rest of my profile (city, roles, education, search terms).
 - `send-back` refuses a letter or a comment that holds my contact details, because both would go to the model.
 - `LetterRequest` is all that a writer gets. `tests/test_runs.py` compares it as a whole, so a new field fails there until the test names it too.
-- Never put a real CV, profile, letter or contact details into the repo.
-- Never open my real profile, my `me.toml` (contact details and facts), my letters or my saved runs.
+- Never put a real CV, profile, letter, signature or contact details into the repo.
+- Never open my real profile, my `me.toml` (contact details and facts), my signature, my letters or my saved runs.
 - Never open `.env`, which holds my real API key, not with a shell command or a script either.
 - Tests and samples use fictional data only.
-- An error never holds a value from `me.toml`, my API key, the BA's URL, the prompt or the model's answer. Raise it with `from None`, or a traceback shows them.
+- An error never holds a value from `me.toml`, my API key, the BA's URL, the prompt or the model's answer. Raise it with `from None`, or a traceback shows them. The name of the PDF holds my name, so an error while writing it names only the folder.
 - Never turn on LangSmith tracing (`LANGSMITH_TRACING`, `LANGCHAIN_TRACING_V2`): it would send every run to LangSmith, with the letter, my facts and my contact details.
 - Saved runs are SQLite files. They hold the letters and a copy of all inputs: the job ad, my whole profile, my facts and my contact details. `.gitignore` keeps them out of git with `*.db*`, which also covers `runs.db-wal` and `runs.db-shm`.
 - `discard` runs `VACUUM` after the delete, which writes the file anew. Without it, deleted text can stay readable in `runs.db`. `PRAGMA secure_delete` is not enough: SQLite leaves old copies of rows that it moved.
-- A sample run never gets my real files. It is recognised by its reference number (`SAMPLE_REF`), so never change that number.
+- A sample run never gets my real files, also not my signature. It is recognised by its reference number (`SAMPLE_REF`), so never change that number.
 
 ## Layout
 `src/cover_letter_agent/`, one job per file:
@@ -118,22 +144,26 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `writer/prompt.md` and `writer/prompt.py`: the rules for the model, and the rest of what it reads (the ad, the facts, the last letter)
 - `writer/fake.py`: `FakeWriter`, the writer of the sample
 - `letter.py`: `letter_text`, which adds the salutation and the greeting to the paragraphs, and `only_paragraphs`, which takes them off again
+- `heading.py`: `new_recipient` and `new_subject`, which make the heading from the job ad, `heading_text`, which prints it, and `split_heading`, which reads it again
 - `text.py`: `clean_lines`, which cleans a text from the job board or the model
 - `claims/compare.py`: `false_claims`, which compares each paragraph with its facts. The other files in `claims/` find the parts of a text to compare: `sentences.py`, `times.py` (also numbers), `technologies.py` and `names.py` (companies).
-- `export.py`: `with_contact(contact, text)`, the text of the exported file, and `ExportError`
+- `export/pdf.py`: `WholeLetter` (all that stands in the PDF, except a signature), `letter_pdf`, `count_pages`, `pdf_name` and `ExportError`
+- `export/signature.py`: `find_signature`, which finds my picture and refuses a JPG, and `PickSignature`
+- `export/letter.typ`, `export/fonts/` and `export/blank.svg`: the layout, our font with its license, and an empty picture. In the layout every picture has the same height, so the empty one keeps the space for a signature when the check counts the pages.
 - `workflow/state.py`: `LetterState` (what a run saves, with its own copy of the inputs), `Decision` (what I decide in a review) and `Answer` (a `Decision` plus the inputs as they are now)
-- `workflow/checks.py`: `find_problems(text)`, the check that my own text gets too: only its length
+- `workflow/checks.py`: `find_problems(letter)`, the check that my own text gets too: only its pages
 - `workflow/steps.py`: `LetterSteps` with the five steps, and `after_check` and `after_review`, which pick the next step
 - `workflow/graph.py`: `build_graph`, only the order of the steps
-- `workflow/runs.py`: `open_runs` and `LetterRuns` (`start`, `get`, `decide`, `retry`, `discard`, `pending`), the only way to the saved runs. It doesn't know where my files are, which model writes or where its lines go: `open_runs` takes a function for each of the three.
-- `paths.py`: the data folder with `runs.db`, `letters/` and `me.toml`, and the `profile.json` of job-match-mcp
+- `workflow/runs.py`: `open_runs` and `LetterRuns` (`start`, `get`, `decide`, `retry`, `discard`, `pending`), the only way to the saved runs. It doesn't know which model writes, where my signature and my other files are, or where its lines go: `open_runs` takes a function for each of the four.
+- `paths.py`: the data folder with `runs.db`, `letters/`, `me.toml` and `signature.png`, and the `profile.json` of job-match-mcp
 - `arguments.py`: `parse_args`, which reads the command line, and one `...Args` class per kind of command
 - `output.py`: what the commands print
-- `cli.py`: runs the commands, picks the writer (the fake one only for the sample) and turns errors into exit codes
+- `cli.py`: runs the commands, picks the writer (the fake one only for the sample) and the signature (none for the sample), and turns errors into exit codes
 
 Everything else:
 - `.env.example`: the settings for the model, without a key
 - `tests/conftest.py`: the `anyio_backend` fixture (asyncio), and an autouse fixture for every test. It sets `XDG_DATA_HOME` to `tmp_path`, starts the test in `tmp_path` and removes all `LLM_...` variables, so no test touches my real files or my `.env`.
+- `tests/pdfs.py`: reads the text and the pictures of a PDF for the tests, and has a tiny PNG and JPG as signatures
 - `tests/test_cli.py`: the commands. Fakes replace `JobsucheClient` and the service with the model, so no test needs the network.
 - `tests/test_smoke.py`: the imports, and a LangGraph run that pauses and resumes from a saved file
 - `tests/test_graph.py`: the steps and their order. The other tests are named after the module they test.

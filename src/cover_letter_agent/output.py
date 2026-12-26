@@ -1,14 +1,23 @@
-"""What the commands print besides the letter. ``cli.py`` picks the stream."""
+"""What the commands print. ``cli.py`` picks the stream."""
 
 from collections.abc import Sequence
 
+from cover_letter_agent.heading import heading_text
 from cover_letter_agent.workflow.runs import Letter
+
+
+def format_letter(letter: Letter) -> str:
+    """The heading, an empty line and the text, as ``edit`` reads them again."""
+    if not letter.text:
+        return ""  # there is no letter yet
+    return f"{heading_text(letter.recipient, letter.subject)}\n\n{letter.text}"
 
 
 def format_status(letter: Letter) -> str:
     """Where the run stands and the next commands.
 
-    For a review also what helps you to decide: the facts, the gaps, the problems.
+    For a review also what helps you to decide: an address to check, the facts, the
+    gaps and the problems.
     """
     if letter.status == "exported":
         status = f"exported to {letter.path}"
@@ -26,6 +35,11 @@ def format_status(letter: Letter) -> str:
     if letter.status == "failed":
         lines.append(_what_failed(letter))
     if letter.status == "waiting":
+        if letter.has_address_from_ad:
+            lines.append(
+                "address: the place of work from the ad, "
+                "so check if the company is there"
+            )
         if letter.paragraphs:
             lines += _facts_and_gaps(letter)
         problems = [f"problem: {problem}" for problem in letter.problems]

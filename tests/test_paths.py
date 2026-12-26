@@ -8,6 +8,7 @@ from cover_letter_agent.paths import (
     me_file,
     profile_file,
     runs_db,
+    signature_file,
 )
 
 
@@ -21,6 +22,7 @@ def test_the_files_are_in_xdg_data_home(
     assert runs_db() == folder / "runs.db"
     assert letters_folder() == folder / "letters"
     assert me_file() == folder / "me.toml"
+    assert signature_file() == folder / "signature.png"
     # job-match-mcp picks this name.
     assert profile_file() == tmp_path / "data" / "job-match-mcp" / "profile.json"
 

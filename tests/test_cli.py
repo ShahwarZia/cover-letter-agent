@@ -10,9 +10,9 @@ from typing import Self
 import httpx
 import pytest
 from jobsuche_client import JobDetails, JobsucheError
+from pdfs import JPG, PNG, count_pictures, pdf_text, squeezed
 
 from cover_letter_agent.cli import main
-from cover_letter_agent.export import with_contact
 from cover_letter_agent.inputs.load import SAMPLES, load_sample
 from cover_letter_agent.llm.client import OpenAIChat
 from cover_letter_agent.paths import (
@@ -21,6 +21,7 @@ from cover_letter_agent.paths import (
     me_file,
     profile_file,
     runs_db,
+    signature_file,
 )
 from cover_letter_agent.writer.types import (
     Draft,
@@ -32,8 +33,10 @@ from cover_letter_agent.writer.types import (
 type Capsys = pytest.CaptureFixture[str]
 
 SAMPLE = load_sample()
-CONTACT = SAMPLE.me.contact
 JOB = f"{SAMPLE.job.title}, {SAMPLE.job.employer}"
+CHECK_ADDRESS = (
+    "address: the place of work from the ad, so check if the company is there\n"
+)
 SAMPLE_FACTS = (
     "facts: paragraph 1: F1 | paragraph 2: F1\nnot in your facts: Kubernetes\n"
 )
@@ -43,7 +46,19 @@ LLM_BASE_URL=https://llm.example/v1
 LLM_MODEL=first,second
 LLM_API_KEY=xq7-Zw93
 """
+SAMPLE_HEADING = """\
+An: Beispiel Software GmbH
+    Beispielallee 5
+    10117 Berlin
+Betreff: Bewerbung als Softwareentwickler Frontend
+    Ihre Anzeige bei der Arbeitsagentur, Referenznummer 10000-0000000000-S
+
+"""
 LETTER = """\
+An: Muster AG
+Betreff: Bewerbung als Backend-Entwickler
+    Ihre Anzeige bei der Arbeitsagentur, Referenznummer 10000-1234567890-S
+
 Sehr geehrte Damen und Herren,
 
 seit 2019 baue ich Webanwendungen.
@@ -165,9 +180,22 @@ def run_id(capsys: Capsys) -> str:
 
 @pytest.fixture
 def letter(run_id: str, capsys: Capsys) -> str:
-    """The text of that letter."""
+    """That letter, with its heading."""
     assert main(["show", run_id]) == 0
     return capsys.readouterr().out.removesuffix("\n")
+
+
+def _pdf(run_id: str, name: str = "Mara_Beispiel") -> Path:
+    """Where ``approve`` puts the letter."""
+    return letters_folder() / run_id / f"Anschreiben_{name}.pdf"
+
+
+def _assert_exported(run_id: str, letter: str) -> None:
+    """The PDF holds each line that ``show`` printed, without the two labels."""
+    pdf = pdf_text(_pdf(run_id))
+    for line in letter.splitlines():
+        text = line.removeprefix("An:").removeprefix("Betreff:")
+        assert squeezed(text) in pdf
 
 
 def _next_commands(run_id: str) -> str:
@@ -235,10 +263,12 @@ def test_draft_prints_the_letter_and_what_comes_next(capsys: Capsys) -> None:
     run_id = listed.out.split()[0]
     assert listed.out == f"{run_id}  waiting     version 1  problems: 0  {JOB}\n"
     assert listed.err == ""
+    assert drafted.out.startswith(f"{SAMPLE_HEADING}Sehr geehrte Damen und Herren,\n\n")
     assert SAMPLE.job.title in drafted.out
     assert drafted.err == (
         f"\nrun {run_id}, version 1: waiting for your decision\n"
-        f"job: {JOB}\n{SAMPLE_FACTS}problems: none\n{_next_commands(run_id)}"
+        f"job: {JOB}\n{CHECK_ADDRESS}{SAMPLE_FACTS}problems: none\n"
+        f"{_next_commands(run_id)}"
     )
     assert main(["show", run_id]) == 0
     assert capsys.readouterr() == drafted
@@ -267,8 +297,7 @@ def test_a_model_writes_the_letter_for_a_real_ad(
     assert main(["list"]) == 0
     run_id = capsys.readouterr().out.split()[0]
     assert main(["approve", run_id]) == 0
-    exported = letters_folder() / f"{run_id}.txt"
-    assert exported.read_text(encoding="utf-8").startswith("Kim Beispiel\n")
+    assert pdf_text(_pdf(run_id, "Kim_Beispiel")).startswith("KimBeispiel")
 
 
 def test_decisions_use_my_files_as_they_are_now(
@@ -291,13 +320,13 @@ def test_decisions_use_my_files_as_they_are_now(
     _assert_one_error_line(capsys, "contact.phone: is empty")
 
     _change(me_file(), 'phone = ""', 'phone = "030 23125999"')
-    exported = letters_folder() / f"{my_run_id}.txt"
+    exported = _pdf(my_run_id, "Kim_Beispiel")
     assert main(["approve", my_run_id]) == 0
     assert capsys.readouterr() == (
         f"{exported}\n",
         "changed and loaded again: me.toml\n",
     )
-    assert "030 23125999" in exported.read_text(encoding="utf-8")
+    assert squeezed("030 23125999") in pdf_text(exported)
 
 
 @pytest.mark.usefixtures("my_files")
@@ -350,9 +379,26 @@ def test_a_sample_never_gets_my_files_or_a_model(
     assert main(["retry", run_id]) == 0
     assert service.prompts == []
 
+    signature_file().write_bytes(PNG)
     assert main(["approve", run_id]) == 0
-    exported = letters_folder() / f"{run_id}.txt"
-    assert exported.read_text(encoding="utf-8").startswith("Mara Beispiel\n")
+    assert pdf_text(_pdf(run_id)).startswith("MaraBeispiel")
+    assert count_pictures(_pdf(run_id)) == 0
+
+
+def test_a_jpg_of_my_signature_gives_1_and_retry_takes_the_png(
+    my_run_id: str, capsys: Capsys
+) -> None:
+    jpg = signature_file().with_suffix(".jpg")
+    jpg.write_bytes(JPG)
+    assert main(["approve", my_run_id]) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.startswith(f"cover-letter: error: {jpg}: convert this picture to signa")
+    assert not letters_folder().exists()
+
+    signature_file().write_bytes(PNG)
+    assert main(["retry", my_run_id]) == 0
+    assert count_pictures(_pdf(my_run_id, "Kim_Beispiel")) == 1
 
 
 def test_without_settings_draft_gives_1_before_it_loads_anything(
@@ -453,12 +499,12 @@ def test_a_missing_file_gives_1_and_saves_no_run(
 def test_approve_exports_the_letter_and_prints_its_path(
     run_id: str, letter: str, capsys: Capsys
 ) -> None:
-    exported = letters_folder() / f"{run_id}.txt"
+    exported = _pdf(run_id)
     assert not letters_folder().exists()
 
     assert main(["approve", run_id]) == 0
     assert capsys.readouterr() == (f"{exported}\n", "")
-    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, letter)
+    _assert_exported(run_id, letter)
 
     assert main(["show", run_id]) == 0
     out, err = capsys.readouterr()
@@ -478,38 +524,52 @@ def test_show_and_edit_do_not_change_the_letter(
     file.write_text(capsys.readouterr().out, encoding="utf-8")
 
     assert main(["edit", run_id, str(file)]) == 0
-    assert capsys.readouterr().out == f"{letter}\n"
+    out, err = capsys.readouterr()
+    assert out == f"{letter}\n"
+    assert SAMPLE_FACTS in err  # the text is still the model's
     assert main(["approve", run_id]) == 0
-    exported = letters_folder() / f"{run_id}.txt"
-    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, letter)
+    _assert_exported(run_id, letter)
+
+
+def test_edit_changes_only_what_is_in_the_file(
+    run_id: str, letter: str, tmp_path: Path, capsys: Capsys
+) -> None:
+    file = tmp_path / "subject.txt"
+    file.write_text("\nBetreff: Bewerbung als Entwicklerin\n", encoding="utf-8")
+    assert main(["edit", run_id, str(file)]) == 0
+    out, err = capsys.readouterr()
+    company, _, rest = letter.partition("Betreff: ")
+    text = rest.partition("\n\n")[2]
+    assert out == f"{company}Betreff: Bewerbung als Entwicklerin\n\n{text}\n"
+    assert SAMPLE_FACTS in err
 
 
 def test_edit_takes_a_file_from_a_windows_editor(
     run_id: str, tmp_path: Path, capsys: Capsys
 ) -> None:
+    letter = "An: Muster AG\r\nBetreff: Neu\r\n\r\nGuten Tag,\r\nschöne Grüße\r\n"
     file = tmp_path / "letter.txt"
-    file.write_bytes(b"\xef\xbb\xbf" + "Guten Tag,\r\nschöne Grüße\r\n".encode())
+    file.write_bytes(b"\xef\xbb\xbf" + letter.encode())
 
     assert main(["edit", run_id, str(file)]) == 0
-    assert capsys.readouterr().out == "Guten Tag,\nschöne Grüße\n"
+    assert capsys.readouterr().out == letter.replace("\r\n", "\n")
     assert not letters_folder().exists()
 
     assert main(["approve", run_id]) == 0
-    exported = letters_folder() / f"{run_id}.txt"
-    text = with_contact(CONTACT, "Guten Tag,\nschöne Grüße")
-    assert exported.read_bytes() == text.encode()
+    _assert_exported(run_id, letter)
 
 
 def test_edit_prints_the_problems_and_what_comes_next(
     run_id: str, tmp_path: Path, capsys: Capsys
 ) -> None:
     file = tmp_path / "letter.txt"
-    file.write_text("Wort " * 401, encoding="utf-8")
+    file.write_text("Zeile\n" * 60, encoding="utf-8")
 
     assert main(["edit", run_id, str(file)]) == 0
     assert capsys.readouterr().err == (
         f"\nrun {run_id}, version 2: waiting for your decision\njob: {JOB}\n"
-        f"problem: 401 words, more than the limit of 400\n{_next_commands(run_id)}"
+        f"{CHECK_ADDRESS}problem: the letter needs 2 pages\n"
+        f"{_next_commands(run_id)}"
     )
     assert main(["list"]) == 0
     assert capsys.readouterr().out == (
@@ -572,10 +632,9 @@ def test_a_failed_export_gives_1_and_retry_exports_the_letter(
     assert capsys.readouterr() == (f"{letter}\n", status)
 
     letters_folder().unlink()
-    exported = letters_folder() / f"{run_id}.txt"
     assert main(["retry", run_id]) == 0
-    assert capsys.readouterr() == (f"{exported}\n", "")
-    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, letter)
+    assert capsys.readouterr() == (f"{_pdf(run_id)}\n", "")
+    _assert_exported(run_id, letter)
 
 
 def test_a_failed_draft_is_listed_and_can_be_retried(
@@ -616,8 +675,7 @@ def test_after_a_failed_send_back_the_last_letter_can_be_approved(
     assert "the new letter wasn't written, version 1 is still saved" in err
 
     assert main(["approve", run_id]) == 0
-    exported = letters_folder() / f"{run_id}.txt"
-    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, letter)
+    _assert_exported(run_id, letter)
 
 
 @pytest.mark.usefixtures("ctrl_c")
@@ -645,8 +703,7 @@ def test_ctrl_c_gives_130_and_the_last_letter_can_be_approved(
     )
 
     assert main(["approve", run_id]) == 0
-    exported = letters_folder() / f"{run_id}.txt"
-    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, letter)
+    _assert_exported(run_id, letter)
 
 
 @pytest.mark.usefixtures("ctrl_c")
@@ -666,16 +723,14 @@ def test_approve_first_shows_a_letter_that_i_have_not_reviewed(
     assert "seit 2018 baue ich Webanwendungen." in out
     assert err.startswith(
         "cover-letter: error: version 2 was not exported, because you haven't reviewed "
-        "it yet. Read it, then approve it again\n"
+        "all of it yet. Read it, then approve it again\n"
         f"\nrun {run_id}, version 2: waiting for your decision\n"
     )
     assert "\nproblem: paragraph 1: the number 2018 is not in any fact" in err
     assert not letters_folder().exists()
 
     assert main(["approve", run_id]) == 0
-    exported = letters_folder() / f"{run_id}.txt"
-    shown = out.removesuffix("\n")
-    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, shown)
+    _assert_exported(run_id, out)
 
 
 def test_a_bug_in_the_writer_keeps_its_traceback(
@@ -718,6 +773,7 @@ def test_an_unusable_database_gives_1(capsys: Capsys) -> None:
         (b"", "the file is empty"),
         (b"\xef\xbb\xbf \r\n", "the file is empty"),
         ("Grüße".encode("latin-1"), "not a UTF-8 text file"),
+        (b"An: X\nBetreff:\n\nText", "there is no subject after 'Betreff:'"),
     ],
 )
 def test_an_unusable_file_gives_2_before_the_database_is_opened(

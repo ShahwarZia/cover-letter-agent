@@ -4,9 +4,9 @@ import pytest
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
+from pdfs import pdf_text, squeezed
 from pydantic import ValidationError
 
-from cover_letter_agent.export import with_contact
 from cover_letter_agent.inputs.load import load_sample
 from cover_letter_agent.workflow.graph import LetterGraph, build_graph
 from cover_letter_agent.workflow.state import (
@@ -22,18 +22,18 @@ pytestmark = pytest.mark.anyio
 
 CONFIG: RunnableConfig = {"configurable": {"thread_id": "run-1"}}
 SAMPLE = load_sample()
-CONTACT = SAMPLE.me.contact
 
 
 @pytest.fixture
 def exported(tmp_path: Path) -> Path:
     """Where the letter of run-1 goes. Its folder doesn't exist yet."""
-    return tmp_path / "letters" / "run-1.txt"
+    return tmp_path / "letters" / "run-1" / "Anschreiben_Mara_Beispiel.pdf"
 
 
 @pytest.fixture
 def graph(exported: Path) -> LetterGraph:
-    steps = LetterSteps(lambda job: FakeWriter(), exported.parent, print)
+    letters = exported.parents[1]
+    steps = LetterSteps(lambda job: FakeWriter(), lambda job: None, letters, print)
     return build_graph(steps, InMemorySaver())
 
 
@@ -67,26 +67,26 @@ async def test_the_approved_text_is_exported(
     state = await _decide(graph, Decision(action="approve"))
 
     assert await _in_review(graph) == []
-    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, draft)
+    assert squeezed(draft) in pdf_text(exported)
     assert state["path"] == str(exported)
 
 
 async def test_an_edit_is_checked_and_reviewed_again(
     graph: LetterGraph, exported: Path
 ) -> None:
-    my_text = "Schöne Grüße " * 201
+    my_text = "Schöne Grüße\n" * 60
     await _start(graph)
 
     state = await _decide(graph, Decision(action="edit", text=my_text))
 
     assert await _in_review(graph) == [my_text]
     assert state["version"] == 2
-    assert state["problems"] == ["402 words, more than the limit of 400"]
+    assert state["problems"] == ["the letter needs 2 pages"]
     assert not exported.parent.exists()
 
     # A problem doesn't block the approval.
     await _decide(graph, Decision(action="approve"))
-    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, my_text)
+    assert squeezed(my_text) in pdf_text(exported)
 
 
 async def test_a_send_back_gives_a_new_draft_with_the_comment(
@@ -102,7 +102,7 @@ async def test_a_send_back_gives_a_new_draft_with_the_comment(
     assert not exported.parent.exists()
 
     await _decide(graph, Decision(action="approve"))
-    assert exported.read_text(encoding="utf-8") == with_contact(CONTACT, draft)
+    assert squeezed(draft) in pdf_text(exported)
 
 
 @pytest.mark.parametrize(

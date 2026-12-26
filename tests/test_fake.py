@@ -42,6 +42,6 @@ async def test_the_comment_is_the_last_paragraph() -> None:
 
 
 async def test_a_correction_shows_that_it_is_one() -> None:
-    draft = await FakeWriter().write(replace(REQUEST, problems=("401 words",)))
+    draft = await FakeWriter().write(replace(REQUEST, problems=("2 pages",)))
     corrected = Paragraph(facts=("F1",), text="[Korrigiert]")
     assert draft.paragraphs == (*DRAFT.paragraphs, corrected)

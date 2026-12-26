@@ -12,7 +12,9 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import Command
 from langsmith import tracing_context
 
-from cover_letter_agent.export import ExportError
+from cover_letter_agent.export.pdf import ExportError
+from cover_letter_agent.export.signature import PickSignature
+from cover_letter_agent.heading import new_recipient
 from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.inputs.load import Inputs
 from cover_letter_agent.inputs.me import Contact
@@ -21,6 +23,7 @@ from cover_letter_agent.workflow.state import (
     Answer,
     Decision,
     LetterState,
+    new_heading,
     new_state,
 )
 from cover_letter_agent.workflow.steps import MAX_FIXES, LetterSteps, Report
@@ -46,7 +49,9 @@ class Letter:
     text: str
     problems: tuple[str, ...]
     path: str  # of the exported file, empty before
-    # Both empty after an edit and for a run saved before a model wrote the letters:
+    recipient: tuple[str, ...] = ()  # the company and its address, line by line
+    subject: tuple[str, ...] = ()
+    # Both empty if you wrote the text, and in a run from before a model wrote it:
     paragraphs: tuple[Paragraph, ...] = ()  # with the facts of each
     gaps: tuple[str, ...] = ()  # what the ad asks for and no fact shows
     changed: tuple[str, ...] = ()  # "profile", "me": changed at the last decision
@@ -62,6 +67,16 @@ class Letter:
         for a review.
         """
         return self.status != "exported" and self.text != ""
+
+    @property
+    def has_address_from_ad(self) -> bool:
+        """You haven't changed the company or its address yet, so you should check it.
+
+        The BA sends only the place of work, and the company can be somewhere else.
+        """
+        if self.job is None or not (self.job.street or self.job.city):
+            return False
+        return list(self.recipient) == new_recipient(self.job)
 
 
 class UnknownRunError(Exception):
@@ -81,19 +96,18 @@ class NoDecisionError(Exception):
 
 
 class NotReviewedError(Exception):
-    """You approve a letter that is newer than your last decision.
+    """The export would hold something that no review has shown you.
 
     For example letter 2, if you sent letter 1 back and pressed Ctrl+C before you saw
-    letter 2. ``letter`` waits for its review now, so the next approval exports it.
+    letter 2. Or the heading, if older code saved the run: it had none.
 
-    A failed or stopped run from older code doesn't say which letter you decided on
-    last. So it shows its letter first too.
+    ``letter`` waits for its review now, so the next approval exports it.
     """
 
     def __init__(self, letter: Letter) -> None:
         super().__init__(
             f"version {letter.version} was not exported, because you haven't reviewed "
-            "it yet. Read it, then approve it again"
+            "all of it yet. Read it, then approve it again"
         )
         self.letter = letter
 
@@ -165,8 +179,12 @@ class LetterRuns:
         # The first save of a run holds no values yet. If the process is killed
         # right after it, that is all there is. And a run saved by older code
         # lacks the fields that came later.
-        state = new_state(run_id) | cast(LetterState, snapshot.values)
-        inputs = state["inputs"]
+        values = cast(LetterState, snapshot.values)
+        inputs = values.get("inputs")
+        job = Job.model_validate(inputs["job"]) if inputs else None
+        # A heading in the run replaces this one. Only an old run has none.
+        heading: LetterState = {} if job is None else new_heading(job)
+        state = new_state(run_id) | heading | values
         # Never show the saved error itself: after a bug its text can quote
         # values from me.toml.
         failed_steps = [task.name for task in snapshot.tasks if task.error is not None]
@@ -181,12 +199,14 @@ class LetterRuns:
             status = "unfinished"
         return Letter(
             run_id=run_id,
-            job=Job.model_validate(inputs["job"]) if inputs else None,
+            job=job,
             status=status,
             version=state["version"],
             text=state["text"],
             problems=tuple(state["problems"]),
             path=state["path"],
+            recipient=tuple(state["recipient"]),
+            subject=tuple(state["subject"]),
             paragraphs=tuple(map(Paragraph.model_validate, state["paragraphs"])),
             gaps=tuple(state["gaps"]),
             changed=tuple(state["changed"]),
@@ -206,14 +226,16 @@ class LetterRuns:
         for the two checks of a send back: ``pick_writer`` can raise an error, and
         contact details raise ``ContactDetailsError``.
 
-        A failed or stopped run goes back to the review first, with its last letter.
-        An approval ends there with ``NotReviewedError`` if this letter is new.
+        A failed or stopped run goes back to the review first, with its last letter,
+        and so does a run without a heading. An approval ends there with
+        ``NotReviewedError`` if this letter or its heading is new.
         """
         letter = await self.get(run_id)
         if not letter.takes_decision:
             raise NoDecisionError(letter)
         snapshot = await self._graph.aget_state(_config(run_id))
-        saved = Inputs.model_validate(snapshot.values["inputs"])
+        state = cast(LetterState, snapshot.values)
+        saved = Inputs.model_validate(state["inputs"])
         inputs = self._refresh(saved)
         if decision.action == "send_back":
             # Only for its error. The step picks the writer that it uses.
@@ -223,10 +245,11 @@ class LetterRuns:
             _refuse_contact_details("the letter", letter.text, contacts)
             _refuse_contact_details("your comment", decision.text, contacts)
         answer = Answer(**decision.model_dump(), inputs=inputs)
-        if letter.status != "waiting":
-            state = cast(LetterState, snapshot.values)
+        unseen_heading = _lacks_heading(state)
+        if letter.status != "waiting" or unseen_heading:
             letter = await self._back_to_review(run_id, state)
-            if decision.action == "approve" and letter.version > letter.decided:
+            unseen_letter = letter.version > letter.decided
+            if decision.action == "approve" and (unseen_letter or unseen_heading):
                 raise NotReviewedError(letter)
         return await self._run(run_id, Command(resume=answer.model_dump(mode="json")))
 
@@ -238,10 +261,17 @@ class LetterRuns:
         Raises ``UnknownRunError``, ``NothingToRetryError`` or ``StepError``. The
         check has to come first, because LangGraph does nothing for the other
         runs and raises no error.
+
+        Raises ``NotReviewedError`` instead of an export if the run has no heading
+        yet. The run then waits for its review.
         """
         letter = await self.get(run_id)
         if letter.status not in ("failed", "unfinished"):
             raise NothingToRetryError(letter)
+        snapshot = await self._graph.aget_state(_config(run_id))
+        state = cast(LetterState, snapshot.values)
+        if "export" in snapshot.next and _lacks_heading(state):
+            raise NotReviewedError(await self._back_to_review(run_id, state))
         # None: no new input, go on from the last save. Don't pass an update
         # here: LangGraph keeps it if the retry fails, and the next one breaks.
         return await self._run(run_id, None)
@@ -277,7 +307,9 @@ class LetterRuns:
         return [letter for letter in letters if letter.status != "exported"]
 
     async def _back_to_review(self, run_id: str, state: LetterState) -> Letter:
-        """Lets a failed or stopped run wait at its review, with the last letter.
+        """Lets a run wait at its review again, with the last letter.
+
+        For a failed or stopped run, and for one that has no heading yet.
 
         ``as_node="draft"`` tells LangGraph to go on as if the draft had just
         finished. Not "check": if that step failed, it would be skipped, and the
@@ -324,6 +356,14 @@ class LetterRuns:
         return await self.get(run_id)
 
 
+def _lacks_heading(state: LetterState) -> bool:
+    """Saved by older code. No review has shown the heading, because ``check`` adds it.
+
+    Not ``Letter.subject``: ``get()`` already fills that in from the job ad.
+    """
+    return "subject" not in state
+
+
 def _refuse_contact_details(where: str, text: str, contacts: Sequence[Contact]) -> None:
     fields = {field for contact in contacts for field in contact.found_in(text)}
     if fields:
@@ -332,7 +372,12 @@ def _refuse_contact_details(where: str, text: str, contacts: Sequence[Contact]) 
 
 @asynccontextmanager
 async def open_runs(
-    db: Path, letters: Path, pick_writer: PickWriter, refresh: Refresh, report: Report
+    db: Path,
+    letters: Path,
+    pick_writer: PickWriter,
+    pick_signature: PickSignature,
+    refresh: Refresh,
+    report: Report,
 ) -> AsyncGenerator[LetterRuns]:
     """Opens the file with the saved runs. A missing file is created.
 
@@ -344,8 +389,8 @@ async def open_runs(
     except OSError as exc:
         raise DataFolderError(str(exc)) from exc
     async with AsyncSqliteSaver.from_conn_string(str(db)) as saver:
-        graph = build_graph(LetterSteps(pick_writer, letters, report), saver)
-        yield LetterRuns(graph, saver, pick_writer, refresh)
+        steps = LetterSteps(pick_writer, pick_signature, letters, report)
+        yield LetterRuns(build_graph(steps, saver), saver, pick_writer, refresh)
 
 
 def _config(run_id: str) -> RunnableConfig:

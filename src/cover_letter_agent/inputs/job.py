@@ -1,9 +1,10 @@
 """The job ad: loaded from the BA job board, cleaned and cut."""
 
+from collections.abc import Sequence
 from typing import Protocol
 
 from job_match_agent.output import clean
-from jobsuche_client import JobDetails, JobsucheError
+from jobsuche_client import JobDetails, JobsucheError, Location
 from pydantic import BaseModel, ConfigDict
 
 from cover_letter_agent.text import clean_lines
@@ -19,6 +20,10 @@ class Job(BaseModel):
     ref: str  # the BA's reference number
     title: str
     employer: str
+    # The place of work, because the BA sends no address of the company. Both are
+    # empty if the ad names no place or several, and in a run saved by older code.
+    street: str = ""  # with the house number
+    city: str = ""  # with the postal code, as in me.toml: "10117 Berlin"
     text: str
 
 
@@ -46,12 +51,30 @@ async def load_job(ref: str, source: JobSource) -> Job:
     text = clean_lines(details.description or "").strip()
     if not text:
         raise JobError(f"the job ad {ref!r} has no text")
+    street, city = _street_and_city(details.locations)
     return Job(
         ref=ref,
         title=clean(details.title),
         employer=clean(details.employer),
+        street=street,
+        city=city,
         text=text[:MAX_TEXT_CHARS],
     )
+
+
+def _street_and_city(locations: Sequence[Location]) -> tuple[str, str]:
+    """Both empty for several locations, because nothing says which one is right."""
+    if len(locations) != 1 or (address := locations[0].address) is None:
+        return "", ""
+    return (
+        _joined(address.street, address.house_number),
+        _joined(address.postal_code, address.city),
+    )
+
+
+def _joined(*parts: str | None) -> str:
+    """The parts that the ad has, in one line."""
+    return clean(" ".join(part for part in parts if part)).strip()
 
 
 def _no_ad(ref: str, status_code: int | None) -> str:
