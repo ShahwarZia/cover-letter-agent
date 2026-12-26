@@ -9,8 +9,10 @@ authors = [
 ]
 requires-python = ">=3.14"
 dependencies = [
+    "fastapi>=0.168,<1",
     "httpx>=0.29,<1",
     "job-match-agent",
+    "job-match-mcp",
     "jobsuche-client",
     "langchain-core>=1.9,<2",
     "langgraph>=1.3,<2",
@@ -19,6 +21,7 @@ dependencies = [
     "pydantic>=2.12,<3",
     "pydantic-settings>=2.16,<3",
     "typst>=0.15,<0.16",
+    "uvicorn>=0.58,<1",
 ]
 
 [project.scripts]
@@ -31,6 +34,7 @@ build-backend = "uv_build"
 [tool.uv.sources]
 jobsuche-client = { git = "https://github.com/ShahwarZia/jobsuche-client", tag = "v0.1.0" }
 job-match-agent = { git = "https://github.com/ShahwarZia/job-match-agent", tag = "v0.1.0" }
+job-match-mcp = { git = "https://github.com/ShahwarZia/job-match-mcp", tag = "v0.1.0" }
 
 [dependency-groups]
 dev = [

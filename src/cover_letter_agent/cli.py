@@ -17,14 +17,17 @@ decide on the last letter instead. If you haven't reviewed all of that letter ye
 ``approve`` shows it to you and exports nothing. The next ``approve`` exports it.
 ``discard RUN`` deletes a run for good.
 
+``serve`` starts the API for the web app. It runs until you press Ctrl+C.
+
 The result goes to stdout: the letter, the list, or the path of the PDF. Everything
 else goes to stderr, so ``cover-letter show RUN > letter.txt`` gives a clean file to
 edit. ``arguments.py`` reads the command line, and ``output.py`` writes the texts.
 
 Exit codes: 0 success, 1 the job ad, your profile, your ``me.toml`` or the settings
 for the model can't be used, a step failed, the run can't take the command, the
-letter isn't reviewed yet or the data folder can't be used, 2 usage error (arguments,
-a missing or empty FILE), 130 stopped with Ctrl+C.
+letter isn't reviewed yet, the data folder can't be used or the API can't start, 2
+usage error (arguments, a missing or empty FILE), 130 stopped with Ctrl+C. After
+``serve``, Ctrl+C gives 0, because that is how it always ends.
 """
 
 import asyncio
@@ -38,12 +41,13 @@ from job_match_agent.profile import ProfileError
 from jobsuche_client import JobsucheClient
 
 from cover_letter_agent.arguments import (
-    Args,
     DiscardArgs,
     DraftArgs,
+    LetterArgs,
     LetterFileError,
     ListArgs,
     RetryArgs,
+    ServeArgs,
     ShowArgs,
     parse_args,
 )
@@ -101,6 +105,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except LetterFileError as exc:
         _error(str(exc))
         return EXIT_USAGE
+    if isinstance(args, ServeArgs):
+        return _serve(args.port)
     try:
         asyncio.run(_run(args))
     except UnknownRunError as exc:
@@ -138,7 +144,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     return EXIT_OK
 
 
-async def _run(args: Args) -> None:
+def _serve(port: int) -> int:
+    """Not a part of ``_run``: uvicorn starts an event loop of its own.
+
+    It also handles Ctrl+C itself. So this ends with 0, and there is nothing to say
+    about saved letters.
+    """
+    # Not at the top: loading FastAPI takes 0.3 s, and no other command needs it.
+    from cover_letter_agent.api.server import serve
+
+    try:
+        serve(port)
+    except SystemExit:
+        # uvicorn would end with 3. It has already said why, for example that another
+        # program uses the port.
+        return EXIT_RUNTIME
+    return EXIT_OK
+
+
+async def _run(args: LetterArgs) -> None:
     if isinstance(args, DraftArgs):
         await _draft(args.ref)
         return
