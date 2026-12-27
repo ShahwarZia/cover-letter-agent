@@ -34,6 +34,8 @@ class LetterState(TypedDict, total=False):
     gaps: list[str]  # what the ad asks for and no fact shows
     comment: str  # from the last send back
     problems: list[str]
+    # Those of the problems that are about a paragraph, with the words that are wrong.
+    claims: list[dict[str, object]]
     action: str  # of the last decision
     path: str  # of the exported file
 
@@ -57,6 +59,7 @@ def new_state(run_id: str, inputs: Inputs | None = None) -> LetterState:
         "gaps": [],
         "comment": "",
         "problems": [],
+        "claims": [],
         "action": "",
         "path": "",
     }

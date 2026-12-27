@@ -16,6 +16,7 @@ from langgraph.graph import START
 from langgraph.types import Command, StateSnapshot
 from langsmith import tracing_context
 
+from cover_letter_agent.claims.compare import Claim
 from cover_letter_agent.events import Report
 from cover_letter_agent.export.pdf import ExportError, WholeLetter, letter_pictures
 from cover_letter_agent.export.signature import PickSignature
@@ -67,6 +68,7 @@ class Letter:
     changed: tuple[str, ...] = ()  # "profile", "me": changed at the last decision
     decided: int = 0  # the version of your last decision, 0 before the first one
     failed_step: str = ""  # "draft", "check", "fix" or "export", only if it failed
+    claims: tuple[Claim, ...] = ()  # the problems of the paragraphs, with their words
 
     @property
     def takes_decision(self) -> bool:
@@ -258,6 +260,7 @@ class LetterRuns:
             changed=tuple(state["changed"]),
             decided=state["decided"],
             failed_step=failed_steps[0] if status == "failed" else "",
+            claims=tuple(map(Claim.model_validate, state["claims"])),
         )
 
     async def facts(self, letter: Letter) -> dict[str, NamedFact]:

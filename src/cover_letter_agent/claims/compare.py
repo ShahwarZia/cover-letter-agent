@@ -4,8 +4,10 @@ import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date
+from typing import NamedTuple
 
 from job_match_agent.text import normalize
+from pydantic import BaseModel, ConfigDict
 
 from cover_letter_agent.claims.names import has_name, short_name, without_names
 from cover_letter_agent.claims.sentences import claims_in
@@ -39,21 +41,58 @@ _ALONE = re.compile(
 )
 
 
+class Claim(BaseModel):
+    """Something that the letter says about you, but its facts don't show."""
+
+    model_config = ConfigDict(frozen=True)
+
+    paragraph: int  # 1 is the first one
+    words: str  # as they stand in it. Empty if it is about the whole paragraph
+    reason: str
+
+    def __str__(self) -> str:
+        return f"paragraph {self.paragraph}: {self.reason}"
+
+
+class _Found(NamedTuple):
+    """A claim without the number of its paragraph."""
+
+    words: str
+    reason: str
+
+
 def false_claims(
     paragraphs: Sequence[Paragraph], inputs: Inputs, today: date
-) -> list[str]:
+) -> list[Claim]:
     """What the letter says about you, but its facts don't show.
 
     It compares words. So it can't find a false claim without a name or a number,
     and sometimes it is wrong. That is why a problem never blocks an approval.
     """
     comparison = _Comparison(inputs, today)
-    problems = [
-        f"paragraph {number}: {problem}"
+    claims = [
+        Claim(
+            paragraph=number,
+            words=_as_written(found.words, paragraph.text),
+            reason=found.reason,
+        )
         for number, paragraph in enumerate(paragraphs, start=1)
-        for problem in comparison.problems(paragraph, is_first=number == 1)
+        for found in comparison.claims(paragraph, is_first=number == 1)
     ]
-    return list(dict.fromkeys(problems))
+    return list(dict.fromkeys(claims))
+
+
+def _as_written(words: str, text: str) -> str:
+    """The words exactly as they stand in the text, so that they can be underlined.
+
+    The check reads a sentence without its line breaks, and finds a company in any
+    spelling of capital letters. Empty if the words can't be found.
+    """
+    if not words:
+        return ""
+    pattern = r"\s+".join(map(re.escape, words.split()))
+    found = re.search(pattern, text) or re.search(pattern, text, re.IGNORECASE)
+    return found.group() if found else ""
 
 
 @dataclass(frozen=True)
@@ -87,13 +126,13 @@ class _Comparison:
         self._technologies = Technologies(me.facts.values(), skills)
         self._today = today
 
-    def problems(self, paragraph: Paragraph, *, is_first: bool) -> Iterator[str]:
+    def claims(self, paragraph: Paragraph, *, is_first: bool) -> Iterator[_Found]:
         ids = dict.fromkeys(paragraph.facts)
         if not ids:
-            yield "it names no fact"
+            yield _Found("", "it names no fact")
         for fact_id in ids:
             if fact_id not in self._facts:
-                yield f"there is no fact {fact_id}"
+                yield _Found("", f"there is no fact {fact_id}")
         facts = [self._facts[fact_id] for fact_id in ids if fact_id in self._facts]
         if not facts:
             return  # there is nothing to compare the text with
@@ -103,7 +142,7 @@ class _Comparison:
             yield from self._more_than_a_part(sentence, facts)
             yield from self._not_shown(sentence, facts, is_first=is_first)
 
-    def _wrong_employer(self, text: str, facts: Sequence[_Fact]) -> Iterator[str]:
+    def _wrong_employer(self, text: str, facts: Sequence[_Fact]) -> Iterator[_Found]:
         """A paragraph names all employers of its facts or none, and no other one.
 
         If it names only one, the work for the other sounds like work for this one.
@@ -114,16 +153,21 @@ class _Comparison:
             *(self._employers_in(fact.text) for fact in facts)
         )
         if wrong := named - in_facts:
-            yield f"it names {' and '.join(sorted(wrong))}, but no fact from there"
+            # One claim for each, so that each name can be underlined.
+            for name in sorted(wrong):
+                yield _Found(name, f"it names {name}, but no fact from there")
         elif named:
             for fact in jobs:
                 if fact.place not in named:
-                    yield (
+                    yield _Found(
+                        "",
                         f"it uses {fact.fact_id} from {fact.place}, but names only "
-                        f"{' and '.join(sorted(named))}"
+                        f"{' and '.join(sorted(named))}",
                     )
 
-    def _more_than_a_part(self, sentence: str, facts: Sequence[_Fact]) -> Iterator[str]:
+    def _more_than_a_part(
+        self, sentence: str, facts: Sequence[_Fact]
+    ) -> Iterator[_Found]:
         """You developed it with others, but it sounds as if you did it alone."""
         if _OWN_PROJECT.search(sentence):
             facts = [fact for fact in facts if fact.kind == "own_project"]
@@ -131,11 +175,12 @@ class _Comparison:
             facts = [fact for fact in facts if fact.place in employers]
         together = [f.fact_id for f in facts if "mitentwickelt" in f.text.casefold()]
         alone = any(_ALONE.search(fact.text) for fact in facts)
-        says_alone = _DEVELOPED.search(sentence) and not _TOGETHER.search(sentence)
-        if together and not alone and says_alone:
-            yield (
+        developed = _DEVELOPED.search(sentence)
+        if together and not alone and developed and not _TOGETHER.search(sentence):
+            yield _Found(
+                developed.group(),
                 'it says "entwickelt", but the fact says "mitentwickelt" '
-                f"({', '.join(together)})"
+                f"({', '.join(together)})",
             )
 
     def _sources(
@@ -165,7 +210,7 @@ class _Comparison:
 
     def _not_shown(
         self, sentence: str, facts: Sequence[_Fact], *, is_first: bool
-    ) -> Iterator[str]:
+    ) -> Iterator[_Found]:
         for_technologies, for_numbers = self._sources(
             sentence, facts, is_first=is_first
         )
@@ -173,7 +218,8 @@ class _Comparison:
         technologies, rest = self._technologies.take_out(text)
         for technology in technologies:
             if not any(shows(fact.text, technology) for fact in for_technologies.facts):
-                yield f"{technology} is not in {for_technologies.name}"
+                reason = f"{technology} is not in {for_technologies.name}"
+                yield _Found(technology, reason)
 
         for_times = self._for_times(
             sentence, technologies, for_numbers, is_first=is_first
@@ -186,15 +232,18 @@ class _Comparison:
             )
             for words, length in lengths(text).items():
                 if length not in shown_lengths:
-                    yield f'"{words}"{about} doesn\'t follow from {source.name}'
+                    reason = f'"{words}"{about} doesn\'t follow from {source.name}'
+                    yield _Found(words, reason)
 
-        for number in numbers(rest):
+        for words, number in numbers(rest).items():
             if not _has_number(for_numbers, number):
-                yield f"the number {number} is not in {for_numbers.name}"
+                reason = f"the number {number} is not in {for_numbers.name}"
+                yield _Found(words, reason)
             elif _YEAR.fullmatch(number):
                 for about, source in for_times.items():
                     if not _has_number(source, number):
-                        yield f"the number {number}{about} is not in {source.name}"
+                        reason = f"the number {number}{about} is not in {source.name}"
+                        yield _Found(words, reason)
 
     def _for_times(
         self,
@@ -271,7 +320,7 @@ def _to_fact(fact_id: str, text: str, place: Place | None) -> _Fact:
 
 
 def _has_number(source: _Source, number: str) -> bool:
-    return any(number in numbers(fact.text) for fact in source.facts)
+    return any(number in numbers(fact.text).values() for fact in source.facts)
 
 
 def _starts_elsewhere(sentence: str, employer: str) -> bool:
@@ -280,7 +329,8 @@ def _starts_elsewhere(sentence: str, employer: str) -> bool:
     return re.search(r"\bdort\b", before_the_name) is not None
 
 
-def _hidden_own_project(text: str, facts: Sequence[_Fact]) -> Iterator[str]:
+def _hidden_own_project(text: str, facts: Sequence[_Fact]) -> Iterator[_Found]:
     projects = [fact.fact_id for fact in facts if fact.kind == "own_project"]
     if projects and not _OWN_PROJECT.search(text):
-        yield f"it uses an own project ({', '.join(projects)}), but doesn't say so"
+        reason = f"it uses an own project ({', '.join(projects)}), but doesn't say so"
+        yield _Found("", reason)

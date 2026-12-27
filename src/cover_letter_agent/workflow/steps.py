@@ -67,11 +67,12 @@ class LetterSteps:
         inputs = Inputs.model_validate(state["inputs"])
         heading: LetterState = {} if "subject" in state else new_heading(inputs.job)
         letter = _whole_letter(state | heading, inputs.me.contact)
+        claims = false_claims(_paragraphs(state), inputs, date.today())
+        # Two claims can have the same sentence, for "1.000" and for "1000".
+        sentences = dict.fromkeys(map(str, claims))
         return heading | {
-            "problems": [
-                *find_problems(letter),
-                *false_claims(_paragraphs(state), inputs, date.today()),
-            ]
+            "problems": [*find_problems(letter), *sentences],
+            "claims": [claim.model_dump(mode="json") for claim in claims],
         }
 
     async def fix(self, state: LetterState) -> LetterState:

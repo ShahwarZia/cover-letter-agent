@@ -22,6 +22,7 @@ from langsmith.utils import tracing_is_enabled
 from pdfs import PNG, count_pictures, pdf_text, squeezed
 from pydantic import ValidationError
 
+from cover_letter_agent.claims.compare import Claim
 from cover_letter_agent.events import Corrects, Event, NotCorrected, Report
 from cover_letter_agent.export.pdf import ExportError, WholeLetter, letter_pictures
 from cover_letter_agent.heading import new_subject
@@ -390,6 +391,12 @@ async def test_if_the_writer_cannot_correct_a_letter_it_waits_with_its_problems(
         assert (letter.status, letter.version) == ("waiting", 1)
         assert letter.paragraphs == FALSE_DRAFT.paragraphs
         assert letter.problems == (PROBLEM,)
+        claim = Claim(
+            paragraph=1,
+            words="2018",
+            reason="the number 2018 is not in any fact of Muster Web",
+        )
+        assert letter.claims == (claim,)
         assert events[-1] == NotCorrected(version=1, reason="HTTP 503")
         exported = await runs.decide(letter.run_id, APPROVE)
     assert (exported.status, exported.version) == ("exported", 1)

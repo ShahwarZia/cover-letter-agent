@@ -34,7 +34,18 @@ def test_the_lengths_in_a_text(text: str, found: dict[str, Length]) -> None:
 
 def test_the_numbers_in_a_text() -> None:
     text = "2021 waren es 1.000 Kunden, 24/7 und 1,5 Stunden. Vier Jahre, 3 Jahre, B2B."
-    assert numbers(text) == ["2021", "1000", "24", "7", "1,5"]
+    assert numbers(text) == {
+        "2021": "2021",
+        "1.000": "1000",
+        "24": "24",
+        "7": "7",
+        "1,5": "1,5",
+    }
+
+
+def test_the_day_of_a_date_is_no_number() -> None:
+    text = "Ab dem 1. April 2027, bis 30.Sept. 2028, mit Vue 3. Danach 5."
+    assert list(numbers(text)) == ["2027", "2028", "3", "5"]
 
 
 @pytest.mark.parametrize(
@@ -50,6 +61,19 @@ def test_the_numbers_in_a_text() -> None:
         ("Von 2022 bis heute bin ich dort.", 4),
         ("Seit 2022 arbeite ich dort bis zu 40 Stunden.", 4),
         ("Seit 2021 bis 2023 war ich dort.", 2),
+        # An end after "seit": the job has ended.
+        ("Von 2021 bis 2025 war ich dort, seit 2024 in Vollzeit.", 4),
+        ("Seit 2022 war ich dort, bis zum 30. Juni 2024.", 2),
+        ("Seit 2022 war ich dort, bis Ende 2024.", 2),
+        ("Seit 2022 war ich dort, bis einschließlich Juni 2024.", 2),
+        ("Seit 2022 war ich dort, bis zum Sommer 2024.", 2),
+        ("Seit 2022 war ich dort, bis 31.12.2024.", 2),
+        ("Von April 2020 bis Juni 2024 war ich dort, seit Mai 2022 in Vollzeit.", 4),
+        ("Seit dem Studium war ich dort, von 2022 bis 2024.", 2),
+        # No end, or only one before "seit": the job still runs.
+        ("Seit 2022 bin ich dort und habe es bis auf 1 Sekunde gebracht.", 4),
+        ("Von 2020 bis 2022 war ich Werkstudentin, seit 2022 fest angestellt.", 6),
+        ("Von 2018 bis 2020 war ich woanders, seit 2022 bin ich dort.", 8),
         ("Das Programm von 2023 läuft noch heute.", 0),
         ("Ich war fünf Jahre dort.", 5),
     ],

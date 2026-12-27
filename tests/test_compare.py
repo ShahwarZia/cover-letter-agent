@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from cover_letter_agent.claims.compare import false_claims
+from cover_letter_agent.claims.compare import Claim, false_claims
 from cover_letter_agent.inputs.load import Inputs, load_sample
 from cover_letter_agent.inputs.me import Me, Place
 from cover_letter_agent.writer.types import Paragraph
@@ -49,6 +49,10 @@ def _paragraph(facts: str, text: str) -> Paragraph:
 
 
 def _problems(*paragraphs: Paragraph, inputs: Inputs = INPUTS) -> list[str]:
+    return [str(claim) for claim in _claims(*paragraphs, inputs=inputs)]
+
+
+def _claims(*paragraphs: Paragraph, inputs: Inputs = INPUTS) -> list[Claim]:
     return false_claims(paragraphs, inputs, today=date(2026, 12, 25))
 
 
@@ -314,6 +318,31 @@ def test_a_technology_from_my_studies_shows_no_time_in_a_job(
 )
 def test_but_not_if_it_is_a_school_or_the_sentence_names_the_studies(text: str) -> None:
     assert _problems(_paragraph("F1 F2", text), inputs=STUDIES) == []
+
+
+@pytest.mark.parametrize(
+    ("facts", "text", "words"),
+    [
+        ("F1", "Das Programm läuft in 52.000 Büros.", ["52.000"]),
+        ("F2", "Ich habe den Planer mit\nReact gebaut.", ["React"]),
+        ("F1", "Dort war ich sieben\nJahre.", ["sieben\nJahre"]),
+        ("F2", "Entwickelte ich einen Planer?", ["Entwickelte"]),
+        ("F1", "Ich war bei MUSTER  WEB und bei der BSA AG.", ["BSA"]),
+        ("F4", "In einem Projekt habe ich eine App gebaut.", [""]),
+    ],
+)
+def test_a_claim_names_the_words_as_they_stand_in_the_letter(
+    facts: str, text: str, words: list[str]
+) -> None:
+    assert [claim.words for claim in _claims(_paragraph(facts, text))] == words
+
+
+def test_two_companies_without_a_fact_are_two_claims() -> None:
+    paragraph = _paragraph("F4", "Privat war ich bei Muster Web und bei BSA.")
+    assert [(claim.words, claim.reason) for claim in _claims(paragraph)] == [
+        ("BSA", "it names BSA, but no fact from there"),
+        ("Muster Web", "it names Muster Web, but no fact from there"),
+    ]
 
 
 def test_each_problem_is_there_once() -> None:

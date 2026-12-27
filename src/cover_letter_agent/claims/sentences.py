@@ -3,10 +3,15 @@
 import re
 
 from cover_letter_agent.claims.names import has_name
-from cover_letter_agent.claims.times import lengths
+from cover_letter_agent.claims.times import MONTH_NAME, lengths
 
-# The next sentence starts with a capital letter. "z. B. Vue" is no end of a sentence.
-_END = re.compile(r'(?<=[.!?])(?<![\s.(][^\W\d]\.)\s+(?=[A-ZÄÖÜ„"])')
+# The next sentence starts with a capital letter. "z. B. Vue" is no end of a sentence,
+# and "ab dem 1. April" is none either. But "Ich nutze Vue 3. Außerdem" has one.
+_END = re.compile(
+    r"(?<=[.!?])(?<![\s.(][^\W\d]\.)"
+    rf"(?!(?:(?<=\b\d\.)|(?<=\b\d\d\.))\s+{MONTH_NAME})"
+    r'\s+(?=[A-ZÄÖÜ„"])'
+)
 
 _ABOUT_ME = re.compile(r"\b(?:ich|mein(?:e[mnrs]?)?|wir)\b", re.IGNORECASE)
 # At the start of a sentence, "Sie" can also be the app that you built: "Sie läuft
