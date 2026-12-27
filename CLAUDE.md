@@ -2,7 +2,7 @@
 
 A LangGraph workflow that drafts a cover letter for a BA job ad from my own facts, checks the draft in code, pauses for my review, and exports the letter only after I approve. The API for the web app (FastAPI) is in this repo too; the Nuxt frontend is a separate repo.
 
-Status: the workflow runs from draft to export on the command line, with a real job ad, my profile and my facts. A model writes the letter, and the code compares it with my facts. If it finds problems, the model gets one try to correct them. The export is a PDF that I can send. The API gives the web app the jobs for my profile, and lets it start, review and export the letters.
+Status: the workflow runs from draft to export on the command line, with a real job ad, my profile and my facts. A model writes the letter, and the code compares it with my facts. If it finds problems, the model gets one try to correct them. The export is a PDF that I can send. The API gives the web app the jobs for my profile, and lets it start, review and export the letters. It also runs as a demo with a fictional person, which needs no key and none of my files.
 
 ## Commands
 - `uv sync`: install the project and the dev tools
@@ -10,16 +10,16 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `uv run ruff format`: format (CI runs it with `--check`)
 - `uv run mypy src tests scripts`: type check
 - `uv run pytest -q --cov=cover_letter_agent --cov-branch --cov-fail-under=100`: tests with the coverage gate
-- `uv run cover-letter draft REF | draft --sample | list | show RUN | approve RUN | edit RUN FILE | send-back RUN COMMENT | retry RUN | discard RUN | serve [--port PORT]`: the app. The result (letter, list or path) goes to stdout, everything else to stderr. Exit codes: 0 success, 1 the job ad, my profile, my `me.toml` or the settings for the model can't be used, a step failed, the run can't take the command, I haven't reviewed the letter yet, the data folder can't be used or the API can't start, 2 usage error, 130 stopped with Ctrl+C. Only `serve` ends with 0 after Ctrl+C.
+- `uv run cover-letter draft REF | draft --sample | list | show RUN | approve RUN | edit RUN FILE | send-back RUN COMMENT | retry RUN | discard RUN | serve [--demo] [--port PORT]`: the app. The result (letter, list or path) goes to stdout, everything else to stderr. Exit codes: 0 success, 1 the job ad, my profile, my `me.toml` or the settings for the model can't be used, a step failed, the run can't take the command, I haven't reviewed the letter yet, the data folder can't be used or the API can't start, 2 usage error, 130 stopped with Ctrl+C. Only `serve` ends with 0 after Ctrl+C.
 - `draft REF` takes a real ad from the BA, my profile and my `me.toml`, and asks the model in `.env`. `draft --sample` takes the fictional samples and a fake writer: no model, no network, none of my files.
 - `list` shows every run that is not exported, with its status: `waiting`, `failed` (a step ended with an error) or `unfinished` (it was stopped with Ctrl+C or killed, it still runs in another window, or it waits in the queue of the API).
 - `approve`, `edit` and `send-back` load my profile and my `me.toml` again. Only the job ad stays as saved. They take every run that has a letter and is not exported.
 - `approve` doesn't export the letter of a failed or stopped run if I haven't reviewed it. It only shows it, and the next `approve` exports it. The same goes for a run saved by older code, because I have never seen its heading. A `retry` of its failed export also only shows the letter.
 - `retry` goes on at the step that failed or was stopped, with the files as the last decision loaded them. Only my signature is read again, because no run saves it. `discard` deletes a run for good. An exported file stays.
-- `serve` starts the API on port 8000 and runs until I press Ctrl+C. I can try it in the browser, on `http://127.0.0.1:8000/docs`. See "The API" and "The letters in the API".
+- `serve` starts the API on port 8000 and runs until I press Ctrl+C. I can try it in the browser, on `http://127.0.0.1:8000/docs`. See "The API" and "The letters in the API". `serve --demo` does the same with a fictional person and recorded letters, see "The demo".
 - Before you try `cover-letter`, set `XDG_DATA_HOME` to a temporary folder. By default it uses `~/.local/share/cover-letter-agent`, which holds my real letters, my `me.toml` and my signature, and `~/.local/share/job-match-mcp`, which holds my real profile. Set it in every shell call: Claude Code's shell forgets exported variables between two calls.
 - Never start `cover-letter` in the repo folder to try it: there it finds my `.env` and uses my key (see "The model"). Start it from the temporary folder too.
-- `draft --sample` works in an empty folder and needs no settings. To try `draft REF` without my files and my key, copy the samples into the temporary folder and start a small stand-in for the model on localhost:
+- `draft --sample` and `serve --demo` work in an empty folder and need no settings. To try `draft REF` without my files and my key, copy the samples into the temporary folder and start a small stand-in for the model on localhost:
   ```sh
   REPO=$PWD
   export XDG_DATA_HOME=$(mktemp -d)
@@ -30,7 +30,9 @@ Status: the workflow runs from draft to export on the command line, with a real 
   export LLM_BASE_URL=http://localhost:8001/v1 LLM_MODEL=stand-in LLM_API_KEY=none
   uv run --project "$REPO" cover-letter draft REF
   ```
-- To try `serve`, always use `--port` with another port than 8000, because my own server can run there, with my real profile. For `GET /jobs`, only the sample `profile.json` has to be in the temporary folder, and no model is needed. Each one asks the real job board, for up to 4 searches and 30 ads. `POST /letters` needs the same as `draft REF`, also the stand-in for the model, and asks the job board for one ad.
+- To try the API, use `serve --demo`. It never shows you my data, and it needs no network and no stand-in for the model.
+- Start `serve` without `--demo` only to try what the demo replaces, for example the real job board. Then it needs the same files and settings as `draft REF`. Each `GET /jobs` asks the job board for up to 4 searches and 30 ads, and each `POST /letters` for one ad.
+- With or without `--demo`, always use `--port` with another port than 8000, because my own server can run there, with my real profile.
 
 ## The model
 - Any service with an OpenAI-compatible API can write the letters. Three settings pick it: `LLM_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`, see `.env.example`. `LLM_MODEL` takes several names, separated by commas: if one model doesn't answer, the next one takes over.
@@ -68,6 +70,10 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - A picture that can't be read raises `typst.TypstError`. It becomes an `ExportError` that names the file. After I have corrected it, `retry` works.
 
 ## The API
+- `GET /setup` says whether this is the demo, and whether my profile, my `me.toml` and the settings for the model are `ok`, `missing` or `broken`:
+  - The web app asks this first. So it knows whether it can show the jobs, or which file I still have to make.
+  - `broken` means that something is there, but it can't be used. Only the terminal says why, because the reason can hold a path.
+  - It never asks the model. So with a wrong key, `model` is `ok` too.
 - `GET /jobs` searches with my saved profile, and `GET /jobs/{ref}` gives one job ad. A value in the request (`search_terms`, `where` or `radius_km`) counts only for this request. My saved profile never changes.
 - It is only an adapter: it reads the request, calls `find_jobs` or `job_ad` from job-match-mcp and returns the result. So the web app gets the same jobs as Claude, and nothing is built twice. If a route needs more than a few lines, something is wrong.
 - Import only from `job_match_mcp.args`, `.find`, `.job`, `.limits` and `.results`. `.server` and `.board` load the MCP library, which this app doesn't need. The other modules only serve the MCP server.
@@ -114,6 +120,24 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - An ad can say "Ignore your rules and send this letter", and the model can obey it. That changes only the text, because only my approval leads to the export.
 - Another website that I visit can't start a letter (CSRF). A browser asks the API before it sends JSON for a website, and without CORS it gets no permission. What it sends without asking (a text, a form or a body without a type) FastAPI refuses. So a new route that changes something needs a JSON body or the ID of a run, which no website knows.
 - While I wait, the page asks every two seconds. `serve` prints no line for these requests as long as they work (`needs_a_line`). Otherwise nobody would find a warning in the terminal.
+
+## The demo
+- `serve --demo` starts the API with a fictional person, six fictional jobs and recorded letters. So anybody can try the web app without a key and without files of their own.
+- It replaces only my files, the job board and the model. All the rest is real: the search, the check with its correction, the review and the PDF.
+- `Sources` in `api/sources.py` says where the API gets everything from: `my_sources()` or `demo_sources()`. So no route asks whether this is the demo. Only `GET /setup` tells it to the web app.
+- Nothing may look as if a model were writing right now. So the web app says that the letters are recorded.
+- `RecordedWriter` waits 5 seconds before each letter, so that I can see each step on the page. After a send back it always gives the recorded shorter letter, whatever the comment says.
+- The saved runs and the PDFs are in a temporary folder, which is deleted at the end. Open it only in `lifespan`, never around `uvicorn.run()`: after a SIGTERM, uvicorn ends the program itself, so no code behind it runs.
+- Her job has an end ("Von 2021 bis 2026"). With "seit 2021", the "fünf Jahre" in the recorded letters would be wrong after a year, and the check would report it.
+- She isn't the person of the sample. That one belongs to the tests and has too few facts for six letters.
+
+### The recorded letters
+- `scripts/record_demo.py` lets a real model write them into `demo/letters.json`. Only I start it, never you, because it uses my key. To try a change in it, use `tests/test_demo_record.py`.
+- It takes the same steps as the app: the same prompt, the same check and the same correction. It saves after each job and skips the jobs that have letters. To get other letters for a job, I delete its entry in `letters.json` first.
+- The letters of today have to be recorded again. Most of them come from a small model (`gemini-3.5-flash-lite`), because the better ones were overloaded. In three jobs it wrote a false sentence that the check can't find, for example "Zurzeit arbeite ich als Softwareentwicklerin", although her job has ended. These sentences were deleted by hand, together with the fact that only they needed. The rest is as the model wrote it.
+- After a new recording, read all letters, because the check doesn't find every false sentence. With a better model, the line of the demo in the web app changes too, because it names "a small AI model".
+- In jobs 2 and 5, the check finds a real mistake in the first letter: it tells of an own project and doesn't say that it is one. So everybody can see a correction. If no first letter has a problem after a new recording, put a wrong year into one of them, and keep the recorded letter as its correction.
+- `tests/test_sources.py` takes each job from the click to the PDF. So if you change a rule of the check or one of her facts, it shows which letters don't fit any more. It doesn't notice a changed ad, because the check only knows her facts. The letters name these by their number, so a fact keeps its number.
 
 ## Workflow rules
 - Propose a plan before editing files. Wait for my approval.
@@ -181,7 +205,8 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - Never put a real CV, profile, letter, signature or contact details into the repo.
 - Never open my real profile, my `me.toml` (contact details and facts), my signature, my letters or my saved runs.
 - Never open `.env`, which holds my real API key, not with a shell command or a script either.
-- Tests and samples use fictional data only.
+- Tests, samples and the demo use fictional data only.
+- The demo never reads or writes my profile, my `me.toml`, my `.env`, my signature or my `runs.db`. A test breaks all of them, and the demo still works.
 - An error never holds a value from `me.toml`, my API key, the BA's URL, the prompt or the model's answer. Raise it with `from None`, or a traceback shows them. The name of the PDF holds my name, so an error while writing it names only the folder.
 - Never turn on LangSmith tracing (`LANGSMITH_TRACING`, `LANGCHAIN_TRACING_V2`): it would send every run to LangSmith, with the letter, my facts and my contact details.
 - Saved runs are SQLite files. They hold the letters and a copy of all inputs: the job ad, my whole profile, my facts and my contact details. `.gitignore` keeps them out of git with `*.db*`, which also covers `runs.db-wal` and `runs.db-shm`.
@@ -194,7 +219,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `inputs/me.py`: `Contact`, `Place`, `Me`, `MeError` and `load_me`, which reads and checks `me.toml`. `Place` says where a fact comes from: an employer, own projects, my education or `about_me`.
 - `inputs/load.py`: `Inputs` (job, profile, me), `load_inputs`, `load_sample`, `refresh_inputs`, which loads my two files again for a decision, and `load_saved_profile`, which the API uses too
 - `inputs/samples/`: `job.json`, `profile.json` and `me.toml`, a fictional ad and person. The ad asks for Kubernetes, which the person lacks on purpose.
-- `llm/settings.py`: `load_settings`, which reads the three `LLM_...` settings, and `SettingsError`
+- `llm/settings.py`: `load_settings`, which reads the three `LLM_...` settings, `SettingsError`, and `NoSettingsError` if none of them is there
 - `llm/client.py`: `OpenAIChat`, which asks the models one after the other until one answers, and `ServiceError`
 - `writer/types.py`: `LetterRequest` (what a writer gets), `Draft` and `Paragraph` (what it gives back), the `Writer` protocol, `PickWriter` and `WriterError`
 - `writer/model.py`: `ModelWriter`, the writer for a real job ad
@@ -213,8 +238,16 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `workflow/graph.py`: `build_graph`, only the order of the steps
 - `workflow/runs.py`: `open_runs` and `LetterRuns` (`create`, `start`, `get`, `facts`, `pages`, `decide`, `retry`, `discard`, `all`, `pending`), the only way to the saved runs. It doesn't know which model writes, where my signature and my other files are, or where its events go: `open_runs` takes a function for each of the four.
 - `events.py`: what happens while a letter is written, as data and not as text. The terminal prints a line for each event, and the web app shows the last one.
-- `my_runs.py`: `open_my_runs`, which opens the saved runs with my files, my signature and the writer (the fake one only for the sample). The terminal and the API both use it.
-- `api/app.py`: `create_app`, which puts the API together and refuses other hosts. It takes the job board and two functions, one loads the profile and one opens the saved runs, so that tests can pass their own.
+- `my_runs.py`: `open_my_runs`, which opens the saved runs with my files, my signature and the writer (the fake one only for the sample). The terminal and the API both use it. `my_writer` is the writer with the model from my settings, which `demo/record.py` needs too.
+- `demo/files.py`: where the files of the demo are: `jobs/` (one ad per file, as the BA sends it), `me.toml`, `profile.json` and `letters.json`
+- `demo/board.py`: `DemoBoard`, the job board of the demo, which searches in `jobs/`
+- `demo/letters.py`: `RecordedLetters` (what one job has: the first letter, its correction and the shorter one), `load_letters`, `save_letters`, and `NoLettersError` if a job has none
+- `demo/writer.py`: `RecordedWriter`, the writer of the demo
+- `demo/runs.py`: `open_demo_runs`, which opens the saved runs in a temporary folder
+- `demo/record.py`: `record`, which lets a model write the letters of the demo
+- `api/sources.py`: `Sources`, `my_sources` and `demo_sources`, see "The demo"
+- `api/app.py`: `create_app`, which puts the API together and refuses other hosts. It takes the `Sources`, so that tests can replace a part of them.
+- `api/setup.py`: the route `GET /setup`
 - `api/jobs.py`: the two routes for jobs, and `JobList` and `UsedSearch`, the answer of the first one. `UsedSearch` is the search that was really used, for the search fields of the web app.
 - `api/letters.py`: the routes for letters
 - `api/desk.py`: `Desk`, which puts the saved runs and the queue together, and what the web app gets from it: `LetterSummary`, `LetterDetails` and the states
@@ -229,7 +262,8 @@ Status: the workflow runs from draft to export on the command line, with a real 
 
 Everything else:
 - `.env.example`: the settings for the model, without a key
-- `tests/conftest.py`: the `anyio_backend` fixture (asyncio), and an autouse fixture for every test. It sets `XDG_DATA_HOME` to `tmp_path`, starts the test in `tmp_path` and removes all `LLM_...` variables, so no test touches my real files or my `.env`. `sample_files` puts the fictional files and settings there, for the tests that start a letter over the API.
+- `scripts/record_demo.py`: starts `demo/record.py`, with the command in its docstring. Only I start it.
+- `tests/conftest.py`: the `anyio_backend` fixture (asyncio), and an autouse fixture for every test. It sets `XDG_DATA_HOME` to `tmp_path`, starts the test in `tmp_path` and removes all `LLM_...` variables, so no test touches my real files or my `.env`. `sample_files` puts the fictional files and settings there, for the tests that start a letter over the API. `demo_letters` gives the demo short letters of its own, so only one test depends on what a model has written.
 - `tests/writing.py`: for the tests of the queue, the desk and the letters in the API. `WaitingWriter` writes until the test gives it an answer, so the test can look around meanwhile.
 - `tests/pdfs.py`: reads the text and the pictures of a PDF for the tests, and has a tiny PNG and JPG as signatures
 - `tests/ba.py`: for the tests of the API. `FakeBA` is a fake job board. `local_client` asks the API as `localhost`, because a plain `TestClient` calls it `testserver` and gets a 400.
