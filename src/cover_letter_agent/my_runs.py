@@ -37,20 +37,23 @@ def open_my_runs(report: Report) -> AbstractAsyncContextManager[LetterRuns]:
         Raises ``SettingsError``. Loads the settings only here, so that all that needs
         no writer also works without them.
         """
-        if job.ref == SAMPLE_REF:
-            return FakeWriter()
-        settings = load_settings()
-        chat = OpenAIChat(
-            base_url=str(settings.base_url),
-            models=settings.models,
-            api_key=settings.api_key,
-            report=report,
-        )
-        return ModelWriter(chat)
+        return FakeWriter() if job.ref == SAMPLE_REF else my_writer(report)
 
     return open_runs(
         runs_db(), letters_folder(), pick_writer, _pick_signature, _refresh, report
     )
+
+
+def my_writer(report: Report) -> Writer:
+    """The model from your settings. Raises ``SettingsError``."""
+    settings = load_settings()
+    chat = OpenAIChat(
+        base_url=str(settings.base_url),
+        models=settings.models,
+        api_key=settings.api_key,
+        report=report,
+    )
+    return ModelWriter(chat)
 
 
 def _pick_signature(job: Job) -> Path | None:

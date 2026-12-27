@@ -8,7 +8,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `uv sync`: install the project and the dev tools
 - `uv run ruff check`: lint
 - `uv run ruff format`: format (CI runs it with `--check`)
-- `uv run mypy src tests`: type check
+- `uv run mypy src tests scripts`: type check
 - `uv run pytest -q --cov=cover_letter_agent --cov-branch --cov-fail-under=100`: tests with the coverage gate
 - `uv run cover-letter draft REF | draft --sample | list | show RUN | approve RUN | edit RUN FILE | send-back RUN COMMENT | retry RUN | discard RUN | serve [--port PORT]`: the app. The result (letter, list or path) goes to stdout, everything else to stderr. Exit codes: 0 success, 1 the job ad, my profile, my `me.toml` or the settings for the model can't be used, a step failed, the run can't take the command, I haven't reviewed the letter yet, the data folder can't be used or the API can't start, 2 usage error, 130 stopped with Ctrl+C. Only `serve` ends with 0 after Ctrl+C.
 - `draft REF` takes a real ad from the BA, my profile and my `me.toml`, and asks the model in `.env`. `draft --sample` takes the fictional samples and a fake writer: no model, no network, none of my files.

@@ -21,6 +21,11 @@ class DemoBoard:
         ]
         self._ads = {ad.reference_number: ad for ad in ads}
 
+    @property
+    def refs(self) -> list[str]:
+        """The reference numbers of all jobs."""
+        return list(self._ads)
+
     async def search(
         self,
         what: str | None = None,

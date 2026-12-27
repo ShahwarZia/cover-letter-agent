@@ -12,3 +12,6 @@ JOBS = _DEMO / "jobs"  # one ad per file, in the form in which the BA sends it
 # say a wrong number of years after a while.
 ME_FILE = _DEMO / "me.toml"
 PROFILE_FILE = _DEMO / "profile.json"
+
+# What a model wrote for each job. scripts/record_demo.py makes this file.
+LETTERS_FILE = _DEMO / "letters.json"
