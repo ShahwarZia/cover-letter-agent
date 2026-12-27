@@ -1,0 +1,22 @@
+{
+  "referenznummer": "10000-0000000004-S",
+  "stellenangebotsTitel": "Python Entwickler Dokumentenverarbeitung (m/w/d)",
+  "firma": "Muster Belegservice GmbH",
+  "stellenangebotsart": "ARBEIT",
+  "hauptberuf": "Softwareentwickler/in",
+  "stellenlokationen": [
+    {
+      "adresse": {
+        "strasse": "Musterdamm",
+        "hausnummer": "47",
+        "plz": "10587",
+        "ort": "Berlin",
+        "region": "BERLIN",
+        "land": "DEUTSCHLAND"
+      }
+    }
+  ],
+  "arbeitszeitVollzeit": true,
+  "homeofficemoeglich": true,
+  "stellenangebotsBeschreibung": "Jeden Monat kommen bei uns viele tausend Rechnungen an. Unsere Programme lesen sie und geben die Daten an die Buchhaltung weiter.\n\nIhre Aufgaben\n- Sie entwickeln mit Python Programme, die Belege im PDF-Format lesen.\n- Sie prüfen, ob die gelesenen Beträge stimmen.\n- Sie speichern die Daten in PostgreSQL.\n\nIhr Profil\n- Erfahrung als Softwareentwickler\n- Gute Kenntnisse in Python und SQL\n- Erste Erfahrung mit maschinellem Lernen ist von Vorteil\n- Gute Deutschkenntnisse\n\nWir bieten\n- Flexible Arbeitszeiten\n- Zeit zum Lernen: jeden zweiten Freitag"
+}

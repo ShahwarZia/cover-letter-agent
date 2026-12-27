@@ -1,0 +1,22 @@
+{
+  "referenznummer": "10000-0000000002-S",
+  "stellenangebotsTitel": "Webentwickler für barrierefreie Formulare (m/w/d)",
+  "firma": "Muster Bürgerportal GmbH",
+  "stellenangebotsart": "ARBEIT",
+  "hauptberuf": "Webentwickler/in",
+  "stellenlokationen": [
+    {
+      "adresse": {
+        "strasse": "Musterplatz",
+        "hausnummer": "3",
+        "plz": "10559",
+        "ort": "Berlin",
+        "region": "BERLIN",
+        "land": "DEUTSCHLAND"
+      }
+    }
+  ],
+  "arbeitszeitVollzeit": true,
+  "homeofficemoeglich": true,
+  "stellenangebotsBeschreibung": "Wir bauen Online-Formulare für Städte und Gemeinden. Jeder Mensch soll sie ausfüllen können, auch mit einer Sehschwäche.\n\nIhre Aufgaben\n- Sie entwickeln Formulare mit HTML, CSS und TypeScript.\n- Sie testen sie mit Menschen, die einen Screenreader benutzen.\n- Sie beraten unser Team zur Barrierefreiheit.\n\nIhr Profil\n- Erfahrung als Webentwickler oder Softwareentwickler\n- Sehr gute Kenntnisse in HTML, CSS und TypeScript\n- Interesse an Barrierefreiheit, Kenntnisse der BITV sind von Vorteil\n- Deutschkenntnisse auf dem Niveau C1\n\nWir bieten\n- Einen unbefristeten Vertrag\n- Weiterbildung zum Thema Barrierefreiheit"
+}

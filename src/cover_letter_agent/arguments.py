@@ -48,6 +48,7 @@ class DiscardArgs:
 @dataclass(frozen=True)
 class ServeArgs:
     port: int
+    demo: bool
 
 
 type LetterArgs = DraftArgs | ListArgs | ShowArgs | DecideArgs | RetryArgs | DiscardArgs
@@ -149,6 +150,14 @@ def parse_args(argv: Sequence[str] | None) -> Args:
         ),
     )
     serve.add_argument(
+        "--demo",
+        action="store_true",
+        help=(
+            "use a fictional person, six fictional jobs and recorded letters: no "
+            "model, no network, none of your files. At the end all letters are deleted"
+        ),
+    )
+    serve.add_argument(
         "--port",
         type=int,
         default=DEFAULT_PORT,
@@ -175,7 +184,7 @@ def parse_args(argv: Sequence[str] | None) -> Args:
     if namespace.command == "serve":
         if not 1 <= namespace.port <= MAX_PORT:
             serve.error(f"PORT must be from 1 to {MAX_PORT}")
-        return ServeArgs(namespace.port)
+        return ServeArgs(namespace.port, namespace.demo)
     if namespace.command == "list":
         return ListArgs()
     if namespace.command == "show":

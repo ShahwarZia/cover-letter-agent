@@ -4,7 +4,6 @@ Only an adapter. job-match-mcp plans the searches, reads the ads and compares th
 your profile, in the same way as for Claude.
 """
 
-from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -19,6 +18,8 @@ from job_match_mcp.results import JobAd, JobsFound
 from pydantic import BaseModel
 
 from cover_letter_agent.api.errors import Problem
+from cover_letter_agent.api.sources import Sources
+from cover_letter_agent.inputs.load import load_saved_profile
 
 
 class UsedSearch(BaseModel):
@@ -41,14 +42,21 @@ def _board(request: Request) -> JobBoard:
     return board
 
 
-def _profile(request: Request) -> Profile:
-    load_profile: Callable[[], Profile] = request.app.state.load_profile
-    return load_profile()
+def _sources(request: Request) -> Sources:
+    sources: Sources = request.app.state.sources
+    return sources
 
 
 # If a route has a parameter of one of these types, FastAPI calls the function in
 # Depends() first and passes in what it returns.
 Board = Annotated[JobBoard, Depends(_board)]
+MySources = Annotated[Sources, Depends(_sources)]
+
+
+def _profile(sources: MySources) -> Profile:
+    return load_saved_profile(sources.profile_file)
+
+
 MyProfile = Annotated[Profile, Depends(_profile)]
 
 router = APIRouter(

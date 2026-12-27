@@ -3,7 +3,11 @@ from pathlib import Path
 
 import pytest
 
-from cover_letter_agent.llm.settings import SettingsError, load_settings
+from cover_letter_agent.llm.settings import (
+    NoSettingsError,
+    SettingsError,
+    load_settings,
+)
 
 EXAMPLE = Path(__file__).parents[1] / ".env.example"
 
@@ -16,7 +20,7 @@ def env_file(tmp_path: Path) -> Path:
 
 def test_without_settings_the_error_says_what_to_do(env_file: Path) -> None:
     """Also shows that no test finds the real settings."""
-    with pytest.raises(SettingsError) as caught:
+    with pytest.raises(NoSettingsError) as caught:
         load_settings()
     assert str(caught.value) == (
         "LLM_BASE_URL: Field required; LLM_MODEL: Field required; "

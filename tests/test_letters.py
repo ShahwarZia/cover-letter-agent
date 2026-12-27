@@ -2,8 +2,9 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from pydantic import SecretStr
 from writing import DRAFT, FALSE_DRAFT, WaitingWriter, open_test_runs
 
 from cover_letter_agent.api.app import create_app
+from cover_letter_agent.api.sources import my_sources
 from cover_letter_agent.llm.client import OpenAIChat
 from cover_letter_agent.paths import (
     data_folder,
@@ -55,12 +57,14 @@ async def _server(ba: FakeBA, writer: Writer) -> AsyncIterator[httpx.AsyncClient
     Not with ``TestClient``: that one runs the API in another thread, and from there a
     test can't tell the writer when to go on.
     """
-    app = create_app(
-        ba.open,
+    sources = replace(
+        my_sources(),
+        open_board=ba.open,
         open_runs=lambda report: open_test_runs(
             data_folder(), lambda job: writer, report
         ),
     )
+    app = create_app(sources)
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(
@@ -114,6 +118,18 @@ async def _decide(
 ) -> httpx.Response:
     decision = {"version": version, "action": action, **parts}
     return await api.post(f"/letters/{run_id}/decision", json=decision)
+
+
+async def _click_twice(
+    click: Callable[[], Awaitable[httpx.Response]],
+) -> tuple[httpx.Response, httpx.Response]:
+    """Two clicks at the same time. Returns the answer that worked and the refusal.
+
+    Either click can be the faster one, because FastAPI calls ``_desk()`` in a thread.
+    """
+    answers = await asyncio.gather(click(), click())
+    worked, refused = sorted(answers, key=lambda answer: answer.status_code)
+    return worked, refused
 
 
 async def test_a_letter_from_the_click_to_the_review(
@@ -365,11 +381,9 @@ async def test_two_approvals_at_the_same_time_export_once(
     api: httpx.AsyncClient, writer: WaitingWriter
 ) -> None:
     run_id = await _ready(api, writer)
-    first, second = await asyncio.gather(
-        _decide(api, run_id, 1, "approve"), _decide(api, run_id, 1, "approve")
-    )
-    assert (first.status_code, second.status_code) == (200, 409)
-    assert second.json() == {
+    worked, refused = await _click_twice(lambda: _decide(api, run_id, 1, "approve"))
+    assert (worked.status_code, refused.status_code) == (200, 409)
+    assert refused.json() == {
         "detail": f"run '{run_id}' is exported, not waiting for a decision"
     }
 
@@ -489,11 +503,9 @@ async def test_a_failed_export_can_be_retried(
     assert message.startswith(str(folder))
 
     folder.unlink()
-    clicks = await asyncio.gather(
-        *(api.post(f"/letters/{run_id}/retry") for _ in range(2))
-    )
-    assert [answer.status_code for answer in clicks] == [202, 409]
-    assert clicks[0].json()["state"]["kind"] == "writing"
+    worked, refused = await _click_twice(lambda: api.post(f"/letters/{run_id}/retry"))
+    assert (worked.status_code, refused.status_code) == (202, 409)
+    assert worked.json()["state"]["kind"] == "writing"
     await _until(api, run_id, "exported")
 
 
@@ -514,9 +526,9 @@ async def test_a_letter_is_deleted_while_it_is_written(
 ) -> None:
     first, second = await _start(api), await _start(api, OTHER_REF)
     await writer.asked.get()
-    clicks = await asyncio.gather(*(api.delete(f"/letters/{first}") for _ in range(2)))
-    assert [answer.status_code for answer in clicks] == [204, 404]
-    assert clicks[0].content == b""
+    worked, refused = await _click_twice(lambda: api.delete(f"/letters/{first}"))
+    assert (worked.status_code, refused.status_code) == (204, 404)
+    assert worked.content == b""
     [(run_id, state)] = (await _states(api)).items()
     assert (run_id, state["kind"]) == (second, "writing")
 

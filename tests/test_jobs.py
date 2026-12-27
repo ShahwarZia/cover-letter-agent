@@ -1,15 +1,18 @@
 """The job list and one job ad, asked over HTTP as the web app does it."""
 
+import json
 from collections.abc import Iterator
+from dataclasses import replace
 
 import pytest
 from ba import OTHER_REF, REF, FakeBA, local_client
 from fastapi.testclient import TestClient
 
 from cover_letter_agent.api.app import create_app
-from cover_letter_agent.inputs.load import load_sample
+from cover_letter_agent.api.sources import my_sources
+from cover_letter_agent.paths import profile_file
 
-PROFILE = load_sample().profile
+pytestmark = pytest.mark.usefixtures("sample_files")
 
 
 @pytest.fixture
@@ -19,8 +22,14 @@ def ba() -> FakeBA:
 
 @pytest.fixture
 def api(ba: FakeBA) -> Iterator[TestClient]:
-    with local_client(create_app(ba.open, lambda: PROFILE)) as client:
+    with local_client(create_app(replace(my_sources(), open_board=ba.open))) as client:
         yield client
+
+
+def _change_profile(**fields: object) -> None:
+    """The API reads the file at each request, so a change counts at once."""
+    profile = json.loads(profile_file().read_text())
+    profile_file().write_text(json.dumps(profile | fields))
 
 
 def test_the_search_and_the_order_come_from_my_profile(
@@ -95,11 +104,11 @@ def test_a_value_counts_only_for_its_request(ba: FakeBA, api: TestClient) -> Non
     }
 
 
-def test_the_answer_names_only_the_search_terms_that_were_used(ba: FakeBA) -> None:
-    terms = ("Vue", "Nuxt", "Node.js", "Python", "Java")
-    profile = PROFILE.model_copy(update={"search_terms": terms})
-    with local_client(create_app(ba.open, lambda: profile)) as api:
-        used = api.get("/jobs").json()["search"]
+def test_the_answer_names_only_the_search_terms_that_were_used(
+    ba: FakeBA, api: TestClient
+) -> None:
+    _change_profile(search_terms=["Vue", "Nuxt", "Node.js", "Python", "Java"])
+    used = api.get("/jobs").json()["search"]
     assert used["search_terms"] == ["Vue", "Nuxt", "Node.js", "Python"]
     assert [term for term, _, _ in ba.searches] == used["search_terms"]
 
@@ -118,12 +127,13 @@ def test_a_wrong_value_costs_no_search(ba: FakeBA, api: TestClient, query: str) 
     assert ba.searches == []
 
 
-def test_without_a_city_the_request_has_to_name_a_place(ba: FakeBA) -> None:
-    profile = PROFILE.model_copy(update={"city": None})
-    with local_client(create_app(ba.open, lambda: profile)) as api:
-        answer = api.get("/jobs")
-        assert ba.searches == []
-        assert api.get("/jobs?where=Ulm").status_code == 200
+def test_without_a_city_the_request_has_to_name_a_place(
+    ba: FakeBA, api: TestClient
+) -> None:
+    _change_profile(city=None)
+    answer = api.get("/jobs")
+    assert ba.searches == []
+    assert api.get("/jobs?where=Ulm").status_code == 200
     assert answer.status_code == 409
     assert answer.json() == {
         "detail": "your profile has no city, so say where to search"

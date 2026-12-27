@@ -13,10 +13,8 @@ from pydantic import BaseModel
 
 from cover_letter_agent.api.desk import Desk, LetterDetails, LetterSummary
 from cover_letter_agent.api.errors import Problem
-from cover_letter_agent.api.jobs import Board
+from cover_letter_agent.api.jobs import Board, MySources
 from cover_letter_agent.inputs.load import load_inputs
-from cover_letter_agent.llm.settings import load_settings
-from cover_letter_agent.paths import me_file, profile_file
 from cover_letter_agent.workflow.state import Decision
 
 
@@ -54,18 +52,22 @@ router = APIRouter(prefix="/letters")
         502: {"model": Problem},
     },
 )
-async def start_letter(new: NewLetter, desk: MyDesk, board: Board) -> LetterDetails:
+async def start_letter(
+    new: NewLetter, desk: MyDesk, board: Board, sources: MySources
+) -> LetterDetails:
     """Starts a letter and answers at once. The letter is written in the background.
 
     If this job already has a letter that isn't exported, you get that one. So a second
     click never costs a second letter.
     """
-    load_settings()  # only for its error, before anything else is loaded
+    sources.check_model()  # only for its error, before anything else is loaded
     letter = await desk.find(new.ref)
     if letter is None:
         # Not in the desk: the job board can take many seconds, and no other request
         # about a letter could be answered in that time.
-        inputs = await load_inputs(new.ref, board, profile_file(), me_file())
+        inputs = await load_inputs(
+            new.ref, board, sources.profile_file, sources.me_file
+        )
         letter = await desk.start(inputs)
     return letter
 

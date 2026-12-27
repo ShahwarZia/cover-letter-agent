@@ -36,6 +36,10 @@ class SettingsError(Exception):
     """A setting is missing or wrong. The message never holds its value."""
 
 
+class NoSettingsError(SettingsError):
+    """None of the settings is there, so there is nothing to correct yet."""
+
+
 def load_settings() -> LlmSettings:
     """Raises ``SettingsError``.
 
@@ -46,6 +50,9 @@ def load_settings() -> LlmSettings:
         return LlmSettings()
     except ValidationError as exc:
         problem = compact_errors(exc)
-        if any(error["type"] == "missing" for error in exc.errors()):
+        missing = sum(error["type"] == "missing" for error in exc.errors())
+        if missing:
             problem += f". Copy .env.example to {ENV_FILE.absolute()} and fill it in"
+        if missing == len(LlmSettings.model_fields):
+            raise NoSettingsError(problem) from None
         raise SettingsError(problem) from None

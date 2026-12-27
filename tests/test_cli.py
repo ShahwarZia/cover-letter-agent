@@ -15,10 +15,12 @@ from typing import Self
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from jobsuche_client import JobDetails, JobsucheError
 from pdfs import JPG, PNG, count_pictures, pdf_text, squeezed
 
 from cover_letter_agent.cli import main
+from cover_letter_agent.demo.files import PROFILE_FILE
 from cover_letter_agent.inputs.load import SAMPLES, load_sample
 from cover_letter_agent.llm.client import OpenAIChat
 from cover_letter_agent.paths import (
@@ -776,6 +778,37 @@ def test_serve_listens_only_on_this_pc(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("uvicorn.run", run)
     assert main(["serve"]) == 0
     assert started == [("127.0.0.1", 8000, 5)]
+
+
+@pytest.mark.usefixtures("demo_letters")
+def test_only_serve_demo_takes_the_files_of_the_demo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    profiles: list[Path] = []
+
+    def run(app: FastAPI, **_: object) -> None:
+        profiles.append(app.state.sources.profile_file)
+
+    monkeypatch.setattr("uvicorn.run", run)
+    assert main(["serve"]) == 0
+    assert main(["serve", "--demo"]) == 0
+    assert profiles == [profile_file(), PROFILE_FILE]
+
+
+def test_serve_demo_without_letters_for_a_job_gives_1(
+    demo_letters: Path, monkeypatch: pytest.MonkeyPatch, capsys: Capsys
+) -> None:
+    """It says so at the start, and not when somebody asks for that letter."""
+    monkeypatch.setattr("uvicorn.run", None)  # so no server starts by mistake
+    letters = json.loads(demo_letters.read_text())
+    del letters["10000-0000000003-S"]
+    demo_letters.write_text(json.dumps(letters))
+    assert main(["serve", "--demo"]) == 1
+    _assert_one_error_line(
+        capsys,
+        "the demo has no letters for 10000-0000000003-S. scripts/record_demo.py "
+        "records them",
+    )
 
 
 def test_serve_runs_until_ctrl_c() -> None:

@@ -1,0 +1,22 @@
+{
+  "referenznummer": "10000-0000000001-S",
+  "stellenangebotsTitel": "Frontend Entwickler (m/w/d) Vue und TypeScript",
+  "firma": "Beispiel Kliniksoftware GmbH",
+  "stellenangebotsart": "ARBEIT",
+  "hauptberuf": "Softwareentwickler/in",
+  "stellenlokationen": [
+    {
+      "adresse": {
+        "strasse": "Beispielstraße",
+        "hausnummer": "8",
+        "plz": "10179",
+        "ort": "Berlin",
+        "region": "BERLIN",
+        "land": "DEUTSCHLAND"
+      }
+    }
+  ],
+  "arbeitszeitVollzeit": true,
+  "homeofficemoeglich": true,
+  "stellenangebotsBeschreibung": "Die Beispiel Kliniksoftware GmbH entwickelt Software für Krankenhäuser. Mit unserem Dienstplan planen Pflegekräfte ihre Schichten.\n\nIhre Aufgaben\n- Sie entwickeln unseren Dienstplan mit Vue 3 und TypeScript weiter.\n- Sie sprechen mit den Stationen und machen aus ihren Wünschen einfache Oberflächen.\n- Sie schreiben automatische Tests, am liebsten mit Playwright.\n\nIhr Profil\n- Mehrere Jahre Erfahrung als Frontend Entwickler oder Softwareentwickler\n- Sehr gute Kenntnisse in Vue 3 und TypeScript\n- Grundkenntnisse in Node.js\n- Gute Deutschkenntnisse\n\nWir bieten\n- 30 Tage Urlaub und flexible Arbeitszeiten\n- Zwei Tage mobiles Arbeiten pro Woche"
+}
