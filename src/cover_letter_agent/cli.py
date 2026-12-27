@@ -17,7 +17,9 @@ decide on the last letter instead. If you haven't reviewed all of that letter ye
 ``approve`` shows it to you and exports nothing. The next ``approve`` exports it.
 ``discard RUN`` deletes a run for good.
 
-``serve`` starts the API for the web app. It runs until you press Ctrl+C.
+``serve`` starts the API for the web app. It runs until you press Ctrl+C. With
+``--demo`` it uses a fictional person, fictional jobs and recorded letters instead of
+your files and your model.
 
 The result goes to stdout: the letter, the list, or the path of the PDF. Everything
 else goes to stderr, so ``cover-letter show RUN > letter.txt`` gives a clean file to
@@ -49,6 +51,7 @@ from cover_letter_agent.arguments import (
     ShowArgs,
     parse_args,
 )
+from cover_letter_agent.demo.letters import NoLettersError
 from cover_letter_agent.events import Event
 from cover_letter_agent.inputs.job import JobError
 from cover_letter_agent.inputs.load import load_inputs, load_sample
@@ -88,7 +91,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         _error(str(exc))
         return EXIT_USAGE
     if isinstance(args, ServeArgs):
-        return _serve(args.port)
+        return _serve(args)
     try:
         asyncio.run(_run(args))
     except UnknownRunError as exc:
@@ -126,7 +129,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     return EXIT_OK
 
 
-def _serve(port: int) -> int:
+def _serve(args: ServeArgs) -> int:
     """Not a part of ``_run``: uvicorn starts an event loop of its own.
 
     It also handles Ctrl+C itself. So this ends with 0, and there is nothing to say
@@ -134,9 +137,13 @@ def _serve(port: int) -> int:
     """
     # Not at the top: loading FastAPI takes 0.3 s, and no other command needs it.
     from cover_letter_agent.api.server import serve
+    from cover_letter_agent.api.sources import demo_sources, my_sources
 
     try:
-        serve(port)
+        serve(args.port, demo_sources() if args.demo else my_sources())
+    except NoLettersError as exc:
+        _error(str(exc))
+        return EXIT_RUNTIME
     except SystemExit:
         # uvicorn would end with 3. It has already said why, for example that another
         # program uses the port.

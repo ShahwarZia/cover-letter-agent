@@ -3,8 +3,11 @@ from pathlib import Path
 
 import pytest
 
+from cover_letter_agent.demo.board import DemoBoard
+from cover_letter_agent.demo.letters import RecordedLetters, save_letters
 from cover_letter_agent.inputs.load import SAMPLES
 from cover_letter_agent.paths import me_file, profile_file
+from cover_letter_agent.writer.types import Draft, Paragraph
 
 
 @pytest.fixture
@@ -37,3 +40,25 @@ def sample_files(nothing_real: None, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LLM_BASE_URL", "https://llm.example/v1")
     monkeypatch.setenv("LLM_MODEL", "first")
     monkeypatch.setenv("LLM_API_KEY", "xq7-Zw93")
+
+
+def _draft(text: str) -> Draft:
+    return Draft(paragraphs=(Paragraph(facts=("F1",), text=text),), gaps=("Docker",))
+
+
+@pytest.fixture
+def demo_letters(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The file with the recorded letters, the same ones for each job of the demo.
+
+    Not the real file, because a model can write its letters again. The first letter has
+    a wrong year, so the demo has to correct it.
+    """
+    letters = RecordedLetters(
+        first=_draft("Von 2019 bis 2026 habe ich für Ärzte entwickelt."),
+        corrected=_draft("Von 2021 bis 2026 habe ich für Ärzte entwickelt."),
+        shorter=_draft("Ich habe für Ärzte entwickelt."),
+    )
+    file = tmp_path / "demo-letters.json"
+    save_letters(dict.fromkeys(DemoBoard().refs, letters), file)
+    monkeypatch.setattr("cover_letter_agent.api.sources.LETTERS_FILE", file)
+    return file

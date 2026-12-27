@@ -1,0 +1,61 @@
+"""Where the API gets everything from: your files and your model, or the demo.
+
+So only this file knows the difference, and no route has to ask for it.
+"""
+
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager, nullcontext
+from dataclasses import dataclass
+from pathlib import Path
+
+from cover_letter_agent.api.board import OpenBoard, open_ba
+from cover_letter_agent.demo.board import DemoBoard
+from cover_letter_agent.demo.files import LETTERS_FILE, ME_FILE, PROFILE_FILE
+from cover_letter_agent.demo.letters import NoLettersError, load_letters
+from cover_letter_agent.demo.runs import open_demo_runs
+from cover_letter_agent.demo.writer import RecordedWriter
+from cover_letter_agent.events import Report
+from cover_letter_agent.llm.settings import load_settings
+from cover_letter_agent.my_runs import open_my_runs
+from cover_letter_agent.paths import me_file, profile_file
+from cover_letter_agent.workflow.runs import LetterRuns
+
+# Opens the saved runs and closes them again.
+type OpenRuns = Callable[[Report], AbstractAsyncContextManager[LetterRuns]]
+
+
+@dataclass(frozen=True)
+class Sources:
+    open_board: OpenBoard
+    # Paths and not what is in the files, because a change in them has to count at once.
+    profile_file: Path
+    me_file: Path
+    check_model: Callable[[], object]  # raises SettingsError if no letter can start
+    open_runs: OpenRuns  # it also knows who writes the letters
+
+
+def my_sources() -> Sources:
+    return Sources(
+        open_board=open_ba,
+        profile_file=profile_file(),
+        me_file=me_file(),
+        check_model=load_settings,
+        open_runs=open_my_runs,
+    )
+
+
+def demo_sources() -> Sources:
+    """Touches none of your files. Raises ``NoLettersError``."""
+    board = DemoBoard()
+    letters = load_letters(LETTERS_FILE)
+    if missing := [ref for ref in board.refs if ref not in letters]:
+        raise NoLettersError(missing)
+    return Sources(
+        open_board=lambda: nullcontext(board),
+        profile_file=PROFILE_FILE,
+        me_file=ME_FILE,
+        check_model=lambda: None,  # nothing here asks a model
+        open_runs=lambda report: open_demo_runs(
+            lambda job: RecordedWriter(letters[job.ref]), report
+        ),
+    )

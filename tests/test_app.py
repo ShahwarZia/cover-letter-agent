@@ -2,6 +2,7 @@ import json
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from functools import partial
 
 import httpx
@@ -12,12 +13,14 @@ from job_match_agent.board import JobBoard
 from jobsuche_client import JobsucheClient
 
 from cover_letter_agent.api.app import create_app
+from cover_letter_agent.api.sources import my_sources
 from cover_letter_agent.cli import main
-from cover_letter_agent.inputs.load import SAMPLES, load_sample
+from cover_letter_agent.inputs.load import SAMPLES
 from cover_letter_agent.llm.client import OpenAIChat
 from cover_letter_agent.paths import profile_file
 
 
+@pytest.mark.usefixtures("sample_files")
 def test_one_job_board_is_open_as_long_as_the_server_runs() -> None:
     log: list[str] = []
 
@@ -28,7 +31,7 @@ def test_one_job_board_is_open_as_long_as_the_server_runs() -> None:
             yield client
         log.append("closed")
 
-    with local_client(create_app(open_board, lambda: load_sample().profile)) as api:
+    with local_client(create_app(replace(my_sources(), open_board=open_board))) as api:
         for _ in range(2):
             assert api.get("/jobs").status_code == 200
         assert log == ["opened"]
@@ -46,7 +49,7 @@ def test_by_default_it_asks_the_ba_with_my_saved_profile(
 
     monkeypatch.setattr("cover_letter_agent.api.board.JobsucheClient", client)
     file = profile_file()
-    with local_client(create_app()) as api:
+    with local_client(create_app(my_sources())) as api:
         missing = api.get("/jobs")
 
         file.parent.mkdir()
@@ -90,7 +93,7 @@ def test_by_default_it_shares_the_letters_with_the_terminal(
     model = partial(OpenAIChat, transport=httpx.MockTransport(_write_letter))
     monkeypatch.setattr("cover_letter_agent.my_runs.OpenAIChat", model)
 
-    with local_client(create_app()) as api:
+    with local_client(create_app(my_sources())) as api:
         run_id = api.post("/letters", json={"ref": REF}).json()["run_id"]
         for _ in range(500):
             if api.get(f"/letters/{run_id}").json()["state"]["kind"] == "review":
@@ -100,6 +103,7 @@ def test_by_default_it_shares_the_letters_with_the_terminal(
     assert capsys.readouterr().out.startswith(f"{run_id}  waiting     version 1  ")
 
 
+@pytest.mark.usefixtures("sample_files")
 @pytest.mark.parametrize(
     ("address", "status"),
     [
@@ -110,14 +114,15 @@ def test_by_default_it_shares_the_letters_with_the_terminal(
 )
 def test_a_website_cant_point_its_name_to_this_pc(address: str, status: int) -> None:
     """Otherwise it could read my data in my browser (DNS rebinding)."""
-    app = create_app(FakeBA().open, lambda: load_sample().profile)
+    app = create_app(replace(my_sources(), open_board=FakeBA().open))
     with TestClient(app, base_url=address) as browser:
         assert browser.get("/jobs").status_code == status
 
 
+@pytest.mark.usefixtures("sample_files")
 def test_no_website_may_read_an_answer() -> None:
     """Without this header, the browser doesn't give the answer to it (CORS)."""
-    app = create_app(FakeBA().open, lambda: load_sample().profile)
+    app = create_app(replace(my_sources(), open_board=FakeBA().open))
     with local_client(app) as browser:
         answer = browser.get("/jobs", headers={"Origin": "http://website.example"})
     assert "access-control-allow-origin" not in answer.headers
@@ -141,7 +146,7 @@ def test_no_website_may_read_an_answer() -> None:
 )
 def test_the_schema_names_each_error(method: str, path: str, errors: list[str]) -> None:
     """FastAPI adds the 422 itself."""
-    route = create_app().openapi()["paths"][path][method]
+    route = create_app(my_sources()).openapi()["paths"][path][method]
     problem = {"schema": {"$ref": "#/components/schemas/Problem"}}
     named = [
         status
@@ -169,7 +174,7 @@ def test_the_schema_tells_the_states_and_the_steps_apart(
     union: str, kinds: list[str]
 ) -> None:
     """Without a ``kind`` of its own, TypeScript couldn't say which one it is."""
-    schemas = create_app().openapi()["components"]["schemas"]
+    schemas = create_app(my_sources()).openapi()["components"]["schemas"]
     found: list[str] = []
     for member in schemas[union]["anyOf"]:
         kind = schemas[member["$ref"].rpartition("/")[2]]["properties"]["kind"]

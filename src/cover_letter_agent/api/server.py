@@ -8,6 +8,7 @@ import uvicorn
 from uvicorn.config import LOGGING_CONFIG
 
 from cover_letter_agent.api.app import create_app
+from cover_letter_agent.api.sources import Sources
 
 # Only programs on this PC can reach this address. With "0.0.0.0", everybody in your
 # network could read your data.
@@ -31,7 +32,7 @@ def needs_a_line(record: logging.LogRecord) -> bool:
     return _ASKS_FOR_LETTERS.search(record.getMessage()) is None
 
 
-def serve(port: int) -> None:
+def serve(port: int, sources: Sources) -> None:
     """Runs until Ctrl+C, then returns normally.
 
     If the server can't start, uvicorn says why and raises ``SystemExit``.
@@ -43,7 +44,7 @@ def serve(port: int) -> None:
     # The warnings of the API get the same form as uvicorn's lines.
     logs["loggers"]["cover_letter_agent"] = {"handlers": ["default"]}
     uvicorn.run(
-        create_app(),
+        create_app(sources),
         host=HOST,
         port=port,
         log_config=logs,

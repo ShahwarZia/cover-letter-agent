@@ -4,6 +4,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from pydantic import SecretStr
 from writing import DRAFT, FALSE_DRAFT, WaitingWriter, open_test_runs
 
 from cover_letter_agent.api.app import create_app
+from cover_letter_agent.api.sources import my_sources
 from cover_letter_agent.llm.client import OpenAIChat
 from cover_letter_agent.paths import (
     data_folder,
@@ -55,12 +57,14 @@ async def _server(ba: FakeBA, writer: Writer) -> AsyncIterator[httpx.AsyncClient
     Not with ``TestClient``: that one runs the API in another thread, and from there a
     test can't tell the writer when to go on.
     """
-    app = create_app(
-        ba.open,
+    sources = replace(
+        my_sources(),
+        open_board=ba.open,
         open_runs=lambda report: open_test_runs(
             data_folder(), lambda job: writer, report
         ),
     )
+    app = create_app(sources)
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(

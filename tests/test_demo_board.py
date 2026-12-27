@@ -1,16 +1,16 @@
 """The job board of the demo, and what each of its ads shows about the person."""
 
 from collections.abc import Iterator
-from contextlib import nullcontext
 from datetime import date
+from pathlib import Path
 
 import pytest
 from ba import local_client
 from fastapi.testclient import TestClient
-from job_match_agent.profile import load_profile
 from jobsuche_client import JobsucheError
 
 from cover_letter_agent.api.app import create_app
+from cover_letter_agent.api.sources import demo_sources
 from cover_letter_agent.claims.compare import false_claims
 from cover_letter_agent.claims.technologies import shows
 from cover_letter_agent.demo.board import DemoBoard
@@ -34,11 +34,8 @@ async def _inputs(ref: str) -> Inputs:
 
 
 @pytest.fixture
-def api() -> Iterator[TestClient]:
-    app = create_app(
-        lambda: nullcontext(DemoBoard()), lambda: load_profile(PROFILE_FILE)
-    )
-    with local_client(app) as client:
+def api(demo_letters: Path) -> Iterator[TestClient]:
+    with local_client(create_app(demo_sources())) as client:
         yield client
 
 

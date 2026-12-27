@@ -1,5 +1,6 @@
 """The recorded letters: what a model wrote once for each job of the demo."""
 
+from collections.abc import Iterable
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter
@@ -15,6 +16,16 @@ class RecordedLetters(BaseModel):
     first: Draft
     corrected: Draft | None = None  # only if the check found a problem in the first one
     shorter: Draft  # after a send back
+
+
+class NoLettersError(Exception):
+    """Some jobs have no recorded letters, so the demo can't start."""
+
+    def __init__(self, refs: Iterable[str]) -> None:
+        super().__init__(
+            f"the demo has no letters for {', '.join(refs)}. scripts/record_demo.py "
+            "records them"
+        )
 
 
 _FILE = TypeAdapter(dict[str, RecordedLetters])
