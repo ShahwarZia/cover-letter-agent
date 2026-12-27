@@ -7,7 +7,7 @@
             "F1",
             "F9"
           ],
-          "text": "dass Pflegekräfte mit Ihrer Software ihre Schichten planen, finde ich spannend. Ich entwickle den Dienstplan mit Vue 3 und TypeScript weiter. Ich bin Softwareentwicklerin mit fünf Jahren Berufserfahrung und habe einen Bachelor in Medieninformatik."
+          "text": "dass Pflegekräfte mit Ihrer Software ihre Schichten planen, finde ich spannend. Ich bin Softwareentwicklerin mit fünf Jahren Berufserfahrung und habe einen Bachelor in Medieninformatik."
         },
         {
           "facts": [
@@ -42,7 +42,7 @@
             "F1",
             "F9"
           ],
-          "text": "dass Pflegekräfte mit Ihrer Software ihre Schichten planen, finde ich spannend. Ich entwickle den Dienstplan mit Vue 3 und TypeScript weiter. Ich bin Softwareentwicklerin mit fünf Jahren Berufserfahrung und habe einen Bachelor in Medieninformatik."
+          "text": "dass Pflegekräfte mit Ihrer Software ihre Schichten planen, finde ich spannend. Ich bin Softwareentwicklerin mit fünf Jahren Berufserfahrung und habe einen Bachelor in Medieninformatik."
         },
         {
           "facts": [
@@ -101,7 +101,7 @@
           "facts": [
             "L1"
           ],
-          "text": "ich spreche fließend Deutsch und gut Englisch. Zurzeit arbeite ich als Softwareentwicklerin."
+          "text": "ich spreche fließend Deutsch und gut Englisch."
         }
       ],
       "gaps": [
@@ -136,10 +136,9 @@
         },
         {
           "facts": [
-            "L1",
-            "F1"
+            "L1"
           ],
-          "text": "ich spreche fließend Deutsch und gut Englisch. Zurzeit arbeite ich als Softwareentwicklerin."
+          "text": "ich spreche fließend Deutsch und gut Englisch."
         }
       ],
       "gaps": [
@@ -364,10 +363,9 @@
         },
         {
           "facts": [
-            "F1",
             "L1"
           ],
-          "text": "Zur Zeit arbeite ich als Softwareentwicklerin bei der Muster Praxissoftware GmbH. Ich spreche fließend Deutsch und gut Englisch."
+          "text": "Ich spreche fließend Deutsch und gut Englisch."
         }
       ],
       "gaps": [
@@ -403,10 +401,9 @@
         },
         {
           "facts": [
-            "F1",
             "L1"
           ],
-          "text": "Zur Zeit arbeite ich als Softwareentwicklerin bei der Muster Praxissoftware GmbH. Ich spreche fließend Deutsch und gut Englisch."
+          "text": "Ich spreche fließend Deutsch und gut Englisch."
         }
       ],
       "gaps": [
@@ -439,10 +436,9 @@
         },
         {
           "facts": [
-            "F1",
             "L1"
           ],
-          "text": "Zur Zeit arbeite ich bei der Muster Praxissoftware GmbH. Ich spreche fließend Deutsch und gut Englisch."
+          "text": "Ich spreche fließend Deutsch und gut Englisch."
         }
       ],
       "gaps": [
