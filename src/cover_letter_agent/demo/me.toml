@@ -1,0 +1,28 @@
+# A fictional person. "Mustermann" is the usual name for this in Germany.
+
+[contact]
+name = "Erika Mustermann"
+street = "Musterweg 12"
+city = "10115 Berlin"
+email = "erika.mustermann@example.com"
+phone = "030 23125042"
+
+[facts.work."Muster Praxissoftware GmbH"]
+F1 = "Von 2021 bis 2026 habe ich als Softwareentwicklerin bei der Muster Praxissoftware GmbH gearbeitet (Vue 3, TypeScript)."
+F2 = "Ich habe eine Webanwendung mitentwickelt, mit der Arztpraxen ihre Termine planen (Vue 3, Node.js, PostgreSQL)."
+F3 = "Ich habe den Kalender gebaut, in dem die Praxen Termine mit der Maus verschieben (Vue 3, TypeScript)."
+F4 = "Ich habe automatische Tests im Browser eingeführt. Seitdem haben wir Fehler gefunden, bevor die Praxen sie bemerkt haben (Playwright)."
+F5 = "Die Suche nach Patienten hat früher vier Sekunden gedauert. Ich habe sie auf unter eine Sekunde gebracht (PostgreSQL)."
+F6 = "Ich habe zwei Werkstudenten eingearbeitet und ihren Code geprüft."
+
+[facts.own_projects]
+F7 = "Ich habe ein Programm geschrieben, das Rechnungen als PDF liest und die Beträge in eine Tabelle schreibt (Python)."
+F8 = "Ich habe eine App gebaut, die Rezepte auf die Zahl der Personen umrechnet (Vue 3, TypeScript)."
+
+[facts.education]
+F9 = "Ich habe einen Bachelor in Medieninformatik."
+F10 = "In meiner Bachelorarbeit habe ich untersucht, wie Menschen mit einer Sehschwäche Formulare im Internet ausfüllen."
+
+[facts.about_me]
+F11 = "Ich frage gern die Leute, die ein Programm später benutzen. Für den Kalender habe ich deshalb mehrere Tage in einer Praxis am Empfang gesessen."
+F12 = "Mir macht es Spaß, komplizierte Abläufe einfach zu machen. Vom Kalender habe ich drei Entwürfe mit Praxen getestet, bevor ich ihn gebaut habe."

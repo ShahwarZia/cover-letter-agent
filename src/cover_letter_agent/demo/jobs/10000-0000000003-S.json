@@ -1,0 +1,22 @@
+{
+  "referenznummer": "10000-0000000003-S",
+  "stellenangebotsTitel": "Full-Stack Softwareentwickler Node.js (m/w/d)",
+  "firma": "Beispiel Logistik Systeme GmbH",
+  "stellenangebotsart": "ARBEIT",
+  "hauptberuf": "Softwareentwickler/in",
+  "stellenlokationen": [
+    {
+      "adresse": {
+        "strasse": "Beispielufer",
+        "hausnummer": "21",
+        "plz": "10997",
+        "ort": "Berlin",
+        "region": "BERLIN",
+        "land": "DEUTSCHLAND"
+      }
+    }
+  ],
+  "arbeitszeitVollzeit": true,
+  "homeofficemoeglich": true,
+  "stellenangebotsBeschreibung": "Unsere Kunden sind Speditionen. Mit unserer Software planen sie jeden Tag die Touren von mehr als tausend Lkw.\n\nIhre Aufgaben\n- Sie entwickeln Schnittstellen mit Node.js und TypeScript.\n- Sie machen langsame Abfragen in PostgreSQL schneller.\n- Sie betreiben unsere Dienste mit Docker und Kubernetes.\n\nIhr Profil\n- Mindestens drei Jahre Erfahrung als Softwareentwickler\n- Gute Kenntnisse in Node.js, TypeScript und PostgreSQL\n- Erfahrung mit Docker und Kubernetes\n- Gute Deutsch- und Englischkenntnisse\n\nWir bieten\n- Ein Team mit acht Leuten\n- 30 Tage Urlaub"
+}

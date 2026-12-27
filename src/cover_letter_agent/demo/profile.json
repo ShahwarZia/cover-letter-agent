@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "search_terms": ["Frontend Entwickler", "Softwareentwickler", "Webentwickler"],
+  "city": "Berlin",
+  "radius_km": 25,
+  "skills": ["Vue 3", "TypeScript", "HTML", "CSS", "Node.js", "PostgreSQL", "Playwright", "Python", "Git"],
+  "roles": [{"title": "Softwareentwicklerin", "start_year": 2021, "end_year": 2026}],
+  "education": ["B.Sc. Medieninformatik"],
+  "languages": [
+    {"language": "Deutsch", "level": "Muttersprache"},
+    {"language": "Englisch", "level": "B2"}
+  ]
+}

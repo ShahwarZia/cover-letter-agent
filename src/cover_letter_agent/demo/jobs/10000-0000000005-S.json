@@ -1,0 +1,22 @@
+{
+  "referenznummer": "10000-0000000005-S",
+  "stellenangebotsTitel": "Senior Frontend Entwickler (m/w/d)",
+  "firma": "Beispiel Global Services GmbH",
+  "stellenangebotsart": "ARBEIT",
+  "hauptberuf": "Softwareentwickler/in",
+  "stellenlokationen": [
+    {
+      "adresse": {
+        "strasse": "Beispielallee",
+        "hausnummer": "100",
+        "plz": "10117",
+        "ort": "Berlin",
+        "region": "BERLIN",
+        "land": "DEUTSCHLAND"
+      }
+    }
+  ],
+  "arbeitszeitVollzeit": true,
+  "homeofficemoeglich": true,
+  "stellenangebotsBeschreibung": "Wir entwickeln ein Buchungssystem für Hotels in 30 Ländern. Unser Team arbeitet in Berlin, Lissabon und Dublin.\n\nIhre Aufgaben\n- Sie verantworten die Oberfläche unseres Buchungssystems (Vue 3, TypeScript).\n- Sie stimmen neue Funktionen mit den Teams in den anderen Ländern ab.\n- Sie prüfen den Code von anderen und helfen neuen Kollegen beim Einstieg.\n\nIhr Profil\n- Mehrere Jahre Erfahrung als Frontend Entwickler\n- Sehr gute Kenntnisse in Vue 3 und TypeScript\n- Verhandlungssicheres Englisch in Wort und Schrift\n- Gute Deutschkenntnisse\n\nWir bieten\n- Reisen zu unseren anderen Büros\n- Ein Budget für Weiterbildung"
+}
