@@ -1,0 +1,524 @@
+{
+  "10000-0000000001-S": {
+    "first": {
+      "paragraphs": [
+        {
+          "facts": [
+            "F1",
+            "F9"
+          ],
+          "text": "dass Pflegekräfte mit Ihrer Software ihre Schichten planen, finde ich spannend. Ich entwickle den Dienstplan mit Vue 3 und TypeScript weiter. Ich bin Softwareentwicklerin mit fünf Jahren Berufserfahrung und habe einen Bachelor in Medieninformatik."
+        },
+        {
+          "facts": [
+            "F1",
+            "F3",
+            "F4"
+          ],
+          "text": "Bei der Muster Praxissoftware GmbH habe ich von 2021 bis 2026 gearbeitet. Dort habe ich den Kalender gebaut, in dem die Praxen Termine mit der Maus verschieben. Dafür nutzte ich Vue 3 und TypeScript. Zudem habe ich automatische Tests mit Playwright im Browser eingeführt. Seitdem haben wir Fehler gefunden, bevor die Praxen sie bemerkt haben."
+        },
+        {
+          "facts": [
+            "F11",
+            "F12"
+          ],
+          "text": "Mir macht es Spaß, komplizierte Abläufe einfach zu machen. Ich frage gern die Leute, die ein Programm später benutzen. Für den Kalender habe ich deshalb mehrere Tage in einer Praxis am Empfang gesessen und drei Entwürfe getestet, bevor ich ihn gebaut habe."
+        },
+        {
+          "facts": [
+            "L1"
+          ],
+          "text": "Im Moment suche ich eine neue Stelle. Ich spreche fließend Deutsch und gut Englisch."
+        }
+      ],
+      "gaps": [
+        "Grundkenntnisse in Node.js"
+      ]
+    },
+    "shorter": {
+      "paragraphs": [
+        {
+          "facts": [
+            "F1",
+            "F9"
+          ],
+          "text": "dass Pflegekräfte mit Ihrer Software ihre Schichten planen, finde ich spannend. Ich entwickle den Dienstplan mit Vue 3 und TypeScript weiter. Ich bin Softwareentwicklerin mit fünf Jahren Berufserfahrung und habe einen Bachelor in Medieninformatik."
+        },
+        {
+          "facts": [
+            "F1",
+            "F3",
+            "F4"
+          ],
+          "text": "Bei der Muster Praxissoftware GmbH habe ich von 2021 bis 2026 gearbeitet. Ich habe den Kalender mit Vue 3 und TypeScript gebaut, in dem die Praxen Termine verschieben. Ich habe automatische Tests mit Playwright eingeführt, um Fehler früh zu finden."
+        },
+        {
+          "facts": [
+            "F11",
+            "F12"
+          ],
+          "text": "Mir macht es Spaß, komplizierte Abläufe einfach zu machen. Ich habe mehrere Tage am Empfang gesessen und drei Entwürfe mit den Anwendern getestet, bevor ich den Kalender gebaut habe."
+        },
+        {
+          "facts": [
+            "L1"
+          ],
+          "text": "Ich spreche fließend Deutsch und gut Englisch."
+        }
+      ],
+      "gaps": [
+        "Node.js",
+        "Gespräche mit Stationen"
+      ]
+    }
+  },
+  "10000-0000000002-S": {
+    "first": {
+      "paragraphs": [
+        {
+          "facts": [
+            "F10",
+            "F9",
+            "F1"
+          ],
+          "text": "dass Sie Formulare für Menschen mit einer Sehschwäche bauen, hat mich sofort angesprochen. In meiner Bachelorarbeit in Medieninformatik habe ich genau das untersucht. Ich bin Softwareentwicklerin mit fünf Jahren Berufserfahrung."
+        },
+        {
+          "facts": [
+            "F8",
+            "F1"
+          ],
+          "text": "bei der Muster Praxissoftware GmbH habe ich Webanwendungen mit TypeScript entwickelt. Dazu gehört eine App, die Rezepte umrechnet. Dafür nutze ich Vue 3 und TypeScript."
+        },
+        {
+          "facts": [
+            "F12",
+            "F11"
+          ],
+          "text": "mir macht es Spaß, komplizierte Abläufe einfach zu machen. Für ein neues Programm habe ich mehrere Tage in einer Praxis gesessen. Erst danach habe ich die Entwürfe gebaut."
+        },
+        {
+          "facts": [
+            "L1"
+          ],
+          "text": "ich spreche fließend Deutsch und gut Englisch. Zurzeit arbeite ich als Softwareentwicklerin."
+        }
+      ],
+      "gaps": [
+        "HTML Kenntnisse",
+        "CSS Kenntnisse",
+        "BITV Kenntnisse"
+      ]
+    },
+    "corrected": {
+      "paragraphs": [
+        {
+          "facts": [
+            "F10",
+            "F9",
+            "F1"
+          ],
+          "text": "dass Sie Formulare für Menschen mit einer Sehschwäche bauen, hat mich sofort angesprochen. In meiner Bachelorarbeit in Medieninformatik habe ich genau das untersucht. Ich bin Softwareentwicklerin mit fünf Jahren Berufserfahrung."
+        },
+        {
+          "facts": [
+            "F8",
+            "F1"
+          ],
+          "text": "bei der Muster Praxissoftware GmbH habe ich Webanwendungen mit TypeScript entwickelt. In einem eigenen Projekt habe ich eine App gebaut, die Rezepte umrechnet. Dafür nutze ich Vue 3 und TypeScript."
+        },
+        {
+          "facts": [
+            "F12",
+            "F11"
+          ],
+          "text": "mir macht es Spaß, komplizierte Abläufe einfach zu machen. Für ein neues Programm habe ich mehrere Tage in einer Praxis gesessen. Erst danach habe ich die Entwürfe gebaut."
+        },
+        {
+          "facts": [
+            "L1",
+            "F1"
+          ],
+          "text": "ich spreche fließend Deutsch und gut Englisch. Zurzeit arbeite ich als Softwareentwicklerin."
+        }
+      ],
+      "gaps": [
+        "HTML",
+        "CSS",
+        "Tests mit Screenreadern",
+        "Beratung zur Barrierefreiheit",
+        "Kenntnisse der BITV"
+      ]
+    },
+    "shorter": {
+      "paragraphs": [
+        {
+          "facts": [
+            "F1",
+            "F9",
+            "F10"
+          ],
+          "text": "dass Sie Formulare für Menschen mit einer Sehschwäche bauen, spricht mich an. Genau das habe ich für meinen Bachelor in Medieninformatik untersucht. Ich bin Softwareentwicklerin mit fünf Jahren Berufserfahrung."
+        },
+        {
+          "facts": [
+            "F1",
+            "F2",
+            "F3"
+          ],
+          "text": "Von 2021 bis 2026 habe ich bei der Muster Praxissoftware GmbH mit TypeScript gearbeitet. Dort habe ich einen Kalender gebaut, in dem Arztpraxen ihre Termine verschieben."
+        },
+        {
+          "facts": [
+            "F12"
+          ],
+          "text": "Mir macht es Spaß, komplizierte Abläufe zu vereinfachen. Drei Entwürfe des Kalenders habe ich vorab mit Praxen getestet."
+        },
+        {
+          "facts": [
+            "L1"
+          ],
+          "text": "Ich spreche fließend Deutsch und gut Englisch."
+        }
+      ],
+      "gaps": [
+        "Kenntnisse in HTML und CSS",
+        "Testen mit Screenreader",
+        "Beratung zur Barrierefreiheit",
+        "Kenntnisse der BITV"
+      ]
+    }
+  },
+  "10000-0000000003-S": {
+    "first": {
+      "paragraphs": [
+        {
+          "facts": [
+            "F2",
+            "F9"
+          ],
+          "text": "dass Ihre Software jeden Tag die Touren von tausend Lkw plant, hat mich sofort angesprochen. Ich bin Softwareentwicklerin mit fünf Jahren Berufserfahrung und habe einen Bachelor in Medieninformatik."
+        },
+        {
+          "facts": [
+            "F2",
+            "F5"
+          ],
+          "text": "bei der Muster Praxissoftware GmbH habe ich eine Webanwendung mitentwickelt, mit der Arztpraxen ihre Termine planen. Dafür habe ich Node.js und PostgreSQL benutzt. Die Suche nach Patienten hat früher vier Sekunden gedauert. Ich habe sie auf unter eine Sekunde gebracht."
+        },
+        {
+          "facts": [
+            "F11",
+            "F12"
+          ],
+          "text": "mir macht es Spaß, komplizierte Abläufe einfach zu machen. Für den Kalender habe ich mehrere Tage in einer Praxis am Empfang gesessen und drei Entwürfe mit den Leuten getestet."
+        },
+        {
+          "facts": [
+            "L1"
+          ],
+          "text": "ich spreche fließend Deutsch und gut Englisch."
+        }
+      ],
+      "gaps": [
+        "Docker",
+        "Kubernetes"
+      ]
+    },
+    "shorter": {
+      "paragraphs": [
+        {
+          "facts": [
+            "F1",
+            "F9"
+          ],
+          "text": "dass Ihre Software jeden Tag die Touren von tausend Lkw plant, hat mich sofort angesprochen. Ich bin Softwareentwicklerin mit fünf Jahren Berufserfahrung und habe einen Bachelor in Medieninformatik."
+        },
+        {
+          "facts": [
+            "F2",
+            "F5"
+          ],
+          "text": "Bei der Muster Praxissoftware GmbH habe ich eine Webanwendung mit Node.js und PostgreSQL mitentwickelt. Die Suche nach Patienten dauerte früher vier Sekunden, und ich habe sie auf unter eine Sekunde gebracht."
+        },
+        {
+          "facts": [
+            "F12"
+          ],
+          "text": "Mir macht es Spaß, komplizierte Abläufe einfach zu machen. Ich habe deshalb drei Entwürfe für den Kalender vor dem Bau mit den Leuten getestet."
+        },
+        {
+          "facts": [
+            "L1"
+          ],
+          "text": "Ich spreche fließend Deutsch und gut Englisch."
+        }
+      ],
+      "gaps": [
+        "Docker",
+        "Kubernetes",
+        "TypeScript"
+      ]
+    }
+  },
+  "10000-0000000004-S": {
+    "first": {
+      "paragraphs": [
+        {
+          "facts": [
+            "F7",
+            "F1",
+            "F9"
+          ],
+          "text": "dass Ihre Programme Rechnungen im PDF-Format lesen und die Daten verarbeiten, hat mich sofort angesprochen. Ich habe in einem eigenen Projekt ein Programm in Python geschrieben, das Rechnungen als PDF liest und die Beträge in eine Tabelle schreibt. Ich bin Softwareentwicklerin mit fünf Jahren Berufserfahrung und habe einen Bachelor in Medieninformatik."
+        },
+        {
+          "facts": [
+            "F2",
+            "F5",
+            "F1"
+          ],
+          "text": "Bei der Muster Praxissoftware GmbH habe ich eine Webanwendung mitentwickelt, mit der Arztpraxen ihre Termine planen. Die Daten haben wir in PostgreSQL gespeichert. Die Suche nach Patienten hat früher vier Sekunden gedauert. Ich habe sie auf unter eine Sekunde gebracht. Dort habe ich von 2021 bis 2026 als Softwareentwicklerin gearbeitet."
+        },
+        {
+          "facts": [
+            "F12",
+            "F11"
+          ],
+          "text": "Mir macht es Spaß, komplizierte Abläufe einfach zu machen. Vom Kalender habe ich drei Entwürfe mit Praxen getestet, bevor ich ihn gebaut habe. Ich frage gern die Leute, die ein Programm später benutzen."
+        },
+        {
+          "facts": [
+            "L1"
+          ],
+          "text": "Ich spreche fließend Deutsch und gut Englisch."
+        }
+      ],
+      "gaps": [
+        "Erfahrung mit maschinellem Lernen",
+        "Erfahrung mit PDF-Dokumentenverarbeitung im Beruf"
+      ]
+    },
+    "shorter": {
+      "paragraphs": [
+        {
+          "facts": [
+            "F7",
+            "F9",
+            "F1"
+          ],
+          "text": "dass Ihre Programme Rechnungen im PDF-Format lesen und verarbeiten, hat mich sofort angesprochen. Ich habe in einem eigenen Projekt ein Programm in Python geschrieben, das Rechnungen als PDF liest und die Beträge in eine Tabelle schreibt. Ich bin Softwareentwicklerin mit fünf Jahren Berufserfahrung und habe einen Bachelor in Medieninformatik."
+        },
+        {
+          "facts": [
+            "F2",
+            "F5",
+            "F1"
+          ],
+          "text": "Bei der Muster Praxissoftware GmbH habe ich eine Webanwendung mitentwickelt, mit der Arztpraxen ihre Termine planen. Die Daten haben wir in PostgreSQL gespeichert. Die Suche nach Patienten dauerte früher vier Sekunden. Ich habe sie auf unter eine Sekunde gebracht. Dort habe ich von 2021 bis 2026 gearbeitet."
+        },
+        {
+          "facts": [
+            "F12",
+            "F11"
+          ],
+          "text": "Mir macht es Spaß, komplizierte Abläufe einfach zu machen. Vom Kalender habe ich drei Entwürfe mit Praxen getestet, bevor ich ihn gebaut habe. Ich frage gern die Leute, die ein Programm später benutzen."
+        },
+        {
+          "facts": [
+            "L1"
+          ],
+          "text": "Ich spreche fließend Deutsch und gut Englisch."
+        }
+      ],
+      "gaps": [
+        "Erste Erfahrung mit maschinellem Lernen"
+      ]
+    }
+  },
+  "10000-0000000005-S": {
+    "first": {
+      "paragraphs": [
+        {
+          "facts": [
+            "F8",
+            "F1",
+            "F9"
+          ],
+          "text": "dass Sie ein Buchungssystem mit Vue 3 und TypeScript bauen, gefällt mir sehr. Ich habe eine App für Rezepte mit genau diesen Technologien geschrieben. Ich bin Softwareentwicklerin mit fünf Jahren Berufserfahrung und habe einen Bachelor in Medieninformatik."
+        },
+        {
+          "facts": [
+            "F3",
+            "F6",
+            "F1"
+          ],
+          "text": "Bei der Muster Praxissoftware GmbH habe ich den Kalender gebaut, in dem die Nutzer Termine mit der Maus verschieben. Dafür habe ich Vue 3 und TypeScript eingesetzt. Ich habe dort auch zwei Werkstudenten eingearbeitet und ihren Code geprüft."
+        },
+        {
+          "facts": [
+            "F11",
+            "F12"
+          ],
+          "text": "Mir macht es Spaß, komplizierte Abläufe einfach zu machen. Für den Kalender habe ich mehrere Tage in einer Praxis am Empfang gesessen, um die Nutzer zu fragen. Vor dem Bau habe ich drei Entwürfe mit Praxen getestet."
+        },
+        {
+          "facts": [
+            "F1",
+            "L1"
+          ],
+          "text": "Zur Zeit arbeite ich als Softwareentwicklerin bei der Muster Praxissoftware GmbH. Ich spreche fließend Deutsch und gut Englisch."
+        }
+      ],
+      "gaps": [
+        "Reisen zu unseren anderen Büros",
+        "Abstimmung mit internationalen Teams",
+        "Verhandlungssicheres Englisch"
+      ]
+    },
+    "corrected": {
+      "paragraphs": [
+        {
+          "facts": [
+            "F8",
+            "F1",
+            "F9"
+          ],
+          "text": "dass Sie ein Buchungssystem mit Vue 3 und TypeScript bauen, gefällt mir sehr. In einem eigenen Projekt habe ich eine App für Rezepte mit genau diesen Technologien geschrieben. Ich bin Softwareentwicklerin mit fünf Jahren Berufserfahrung und habe einen Bachelor in Medieninformatik."
+        },
+        {
+          "facts": [
+            "F3",
+            "F6",
+            "F1"
+          ],
+          "text": "Bei der Muster Praxissoftware GmbH habe ich den Kalender gebaut, in dem die Nutzer Termine mit der Maus verschieben. Dafür habe ich Vue 3 und TypeScript eingesetzt. Ich habe dort auch zwei Werkstudenten eingearbeitet und ihren Code geprüft."
+        },
+        {
+          "facts": [
+            "F11",
+            "F12"
+          ],
+          "text": "Mir macht es Spaß, komplizierte Abläufe einfach zu machen. Für den Kalender habe ich mehrere Tage in einer Praxis am Empfang gesessen, um die Nutzer zu fragen. Vor dem Bau habe ich drei Entwürfe mit Praxen getestet."
+        },
+        {
+          "facts": [
+            "F1",
+            "L1"
+          ],
+          "text": "Zur Zeit arbeite ich als Softwareentwicklerin bei der Muster Praxissoftware GmbH. Ich spreche fließend Deutsch und gut Englisch."
+        }
+      ],
+      "gaps": [
+        "Verhandlungssicheres Englisch",
+        "Abstimmung mit Teams in anderen Ländern"
+      ]
+    },
+    "shorter": {
+      "paragraphs": [
+        {
+          "facts": [
+            "F1",
+            "F8",
+            "F9"
+          ],
+          "text": "dass Sie ein Buchungssystem mit Vue 3 und TypeScript bauen, gefällt mir sehr. In einem eigenen Projekt habe ich eine App für Rezepte mit diesen Technologien geschrieben. Ich bin Softwareentwicklerin mit fünf Jahren Berufserfahrung und habe einen Bachelor in Medieninformatik."
+        },
+        {
+          "facts": [
+            "F3",
+            "F6"
+          ],
+          "text": "Bei der Muster Praxissoftware GmbH habe ich den Kalender mit Vue 3 und TypeScript gebaut, in dem die Nutzer Termine verschieben. Ich habe dort auch zwei Werkstudenten eingearbeitet und ihren Code geprüft."
+        },
+        {
+          "facts": [
+            "F12"
+          ],
+          "text": "Mir macht es Spaß, komplizierte Abläufe einfach zu machen. Vor dem Bau habe ich drei Entwürfe für den Kalender mit Praxen getestet."
+        },
+        {
+          "facts": [
+            "F1",
+            "L1"
+          ],
+          "text": "Zur Zeit arbeite ich bei der Muster Praxissoftware GmbH. Ich spreche fließend Deutsch und gut Englisch."
+        }
+      ],
+      "gaps": [
+        "Reisen zu anderen Büros",
+        "Verhandlungssicheres Englisch"
+      ]
+    }
+  },
+  "10000-0000000006-S": {
+    "first": {
+      "paragraphs": [
+        {
+          "facts": [
+            "F1",
+            "F2",
+            "F9"
+          ],
+          "text": "dass Sie Webshops für kleine Geschäfte bauen, passt gut zu meiner Arbeit. Ich bin Softwareentwicklerin mit fünf Jahren Berufserfahrung und habe einen Bachelor in Medieninformatik."
+        },
+        {
+          "facts": [
+            "F1",
+            "F2",
+            "F3"
+          ],
+          "text": "Bei der Muster Praxissoftware GmbH habe ich eine Webanwendung mit Vue 3 und Node.js mitentwickelt. Ich habe den Kalender gebaut, in dem die Praxen Termine mit der Maus verschieben."
+        },
+        {
+          "facts": [
+            "F11",
+            "F12"
+          ],
+          "text": "Ich frage gern die Leute, die ein Programm benutzen. Für den Kalender habe ich mehrere Tage in einer Praxis am Empfang gesessen und drei Entwürfe getestet."
+        },
+        {
+          "facts": [
+            "L1"
+          ],
+          "text": "Ich spreche fließend Deutsch und gut Englisch."
+        }
+      ],
+      "gaps": [
+        "Node.js",
+        "Zahlungsarten einbauen",
+        "Kundenbetreuung im Webshop-Bereich"
+      ]
+    },
+    "shorter": {
+      "paragraphs": [
+        {
+          "facts": [
+            "F1",
+            "F9"
+          ],
+          "text": "dass Sie Webshops für kleine Geschäfte bauen, passt zu meiner Arbeit. Ich bin Softwareentwicklerin mit fünf Jahren Berufserfahrung und habe einen Bachelor in Medieninformatik."
+        },
+        {
+          "facts": [
+            "F1",
+            "F2",
+            "F3"
+          ],
+          "text": "Bei der Muster Praxissoftware GmbH habe ich eine Webanwendung mit Vue 3 und Node.js mitentwickelt. Ich habe den Kalender gebaut, in dem die Praxen Termine verschieben."
+        },
+        {
+          "facts": [
+            "L1"
+          ],
+          "text": "Ich spreche fließend Deutsch und gut Englisch."
+        }
+      ],
+      "gaps": [
+        "Zahlungsarten einbauen",
+        "Kundenbetreuung bei Einrichtung",
+        "TypeScript Kenntnisse"
+      ]
+    }
+  }
+}

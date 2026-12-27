@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from cover_letter_agent.api.app import create_app
 from cover_letter_agent.api.sources import demo_sources
+from cover_letter_agent.demo.board import DemoBoard
 from cover_letter_agent.paths import (
     letters_folder,
     me_file,
@@ -17,7 +18,12 @@ from cover_letter_agent.paths import (
     signature_file,
 )
 
-REF = "10000-0000000001-S"
+REFS = DemoBoard().refs
+
+
+@pytest.fixture(autouse=True)
+def no_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("cover_letter_agent.demo.writer.PAUSE", 0.0)
 
 
 def _in_review(api: TestClient, run_id: str) -> tuple[int, str]:
@@ -25,10 +31,34 @@ def _in_review(api: TestClient, run_id: str) -> tuple[int, str]:
     for _ in range(500):
         letter = api.get(f"/letters/{run_id}").json()
         if letter["state"]["kind"] == "review":
-            assert letter["problems"] == []
+            assert (letter["problems"], letter["pages"]) == ([], 1)
             return letter["version"], letter["text"]
         time.sleep(0.01)
     raise AssertionError(f"the letter is still {letter['state']}")
+
+
+def _from_the_click_to_the_pdf(api: TestClient, ref: str) -> tuple[str, str]:
+    """Sends the letter back once, then approves it. Returns the text of both."""
+    run_id = api.post("/letters", json={"ref": ref}).json()["run_id"]
+    version, first = _in_review(api, run_id)
+
+    decision = f"/letters/{run_id}/decision"
+    comment = {"action": "send_back", "text": "Bitte kürzer."}
+    api.post(decision, json={"version": version, **comment})
+    version, shorter = _in_review(api, run_id)
+
+    done = api.post(decision, json={"version": version, "action": "approve"})
+    assert done.json()["state"] == {"kind": "exported"}
+    assert api.get(f"/letters/{run_id}/file").content.startswith(b"%PDF")
+    return first, shorter
+
+
+@pytest.mark.parametrize("ref", REFS)
+def test_the_recorded_letters_have_no_problem(ref: str) -> None:
+    """The real ones. If a rule of the check changes, this says which ones it hits."""
+    with local_client(create_app(demo_sources())) as api:
+        first, shorter = _from_the_click_to_the_pdf(api, ref)
+    assert len(shorter) < len(first)
 
 
 @pytest.mark.usefixtures("demo_letters")
@@ -42,7 +72,6 @@ def test_the_demo_works_although_all_of_mine_is_broken(
         file.parent.mkdir(exist_ok=True)
         file.write_text("broken")
     monkeypatch.setattr("cover_letter_agent.api.board.JobsucheClient", None)
-    monkeypatch.setattr("cover_letter_agent.demo.writer.PAUSE", 0.0)
     temporary = tmp_path / "temporary"
     temporary.mkdir()
     monkeypatch.setattr("tempfile.tempdir", str(temporary))
@@ -54,21 +83,9 @@ def test_the_demo_works_although_all_of_mine_is_broken(
     with local_client(app) as api:
         ready = {"demo": True, "profile": "ok", "me": "ok", "model": "ok"}
         assert api.get("/setup").json() == ready
-
-        run_id = api.post("/letters", json={"ref": REF}).json()["run_id"]
-        version, text = _in_review(api, run_id)
-        assert "2021 bis 2026" in text  # corrected, the first letter says 2019
-
-        decision = f"/letters/{run_id}/decision"
-        comment = {"action": "send_back", "text": "Bitte kürzer."}
-        api.post(decision, json={"version": version, **comment})
-        version, text = _in_review(api, run_id)
-        assert "2021" not in text
-
-        done = api.post(decision, json={"version": version, "action": "approve"})
-        assert done.json()["state"] == {"kind": "exported"}
-        pdf = api.get(f"/letters/{run_id}/file")
-        assert pdf.content.startswith(b"%PDF")
+        first, shorter = _from_the_click_to_the_pdf(api, REFS[0])
+    assert "2021 bis 2026" in first  # corrected, the model wrote 2019
+    assert "2021" not in shorter
 
     assert list(temporary.iterdir()) == []
     assert {file.read_text() for file in mine} == {"broken"}
