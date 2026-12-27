@@ -52,6 +52,9 @@ def test_the_demo_works_although_all_of_mine_is_broken(
     # would stay after a kill, because then uvicorn ends the program at once.
     assert list(temporary.iterdir()) == []
     with local_client(app) as api:
+        ready = {"demo": True, "profile": "ok", "me": "ok", "model": "ok"}
+        assert api.get("/setup").json() == ready
+
         run_id = api.post("/letters", json={"ref": REF}).json()["run_id"]
         version, text = _in_review(api, run_id)
         assert "2021 bis 2026" in text  # corrected, the first letter says 2019

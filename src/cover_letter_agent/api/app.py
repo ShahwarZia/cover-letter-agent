@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
-from cover_letter_agent.api import jobs, letters
+from cover_letter_agent.api import jobs, letters, setup
 from cover_letter_agent.api.board import SafeBoard
 from cover_letter_agent.api.desk import Desk
 from cover_letter_agent.api.errors import add_error_handlers
@@ -47,6 +47,7 @@ def create_app(sources: Sources) -> FastAPI:
     # No CORS on purpose: the server of the web app will pass the requests on, so no
     # website in a browser ever has to read an answer of this API directly.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=HOSTS)
+    app.include_router(setup.router)
     app.include_router(jobs.router)
     app.include_router(letters.router)
     add_error_handlers(app)

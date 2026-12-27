@@ -132,6 +132,7 @@ def test_no_website_may_read_an_answer() -> None:
 @pytest.mark.parametrize(
     ("method", "path", "errors"),
     [
+        ("get", "/setup", []),
         ("get", "/jobs", ["409", "502"]),
         ("get", "/jobs/{ref}", ["404", "409", "502"]),
         ("post", "/letters", ["404", "409", "502"]),

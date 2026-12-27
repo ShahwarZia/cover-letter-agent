@@ -26,6 +26,7 @@ type OpenRuns = Callable[[Report], AbstractAsyncContextManager[LetterRuns]]
 
 @dataclass(frozen=True)
 class Sources:
+    demo: bool  # only for GET /setup, which tells it to the web app
     open_board: OpenBoard
     # Paths and not what is in the files, because a change in them has to count at once.
     profile_file: Path
@@ -36,6 +37,7 @@ class Sources:
 
 def my_sources() -> Sources:
     return Sources(
+        demo=False,
         open_board=open_ba,
         profile_file=profile_file(),
         me_file=me_file(),
@@ -51,6 +53,7 @@ def demo_sources() -> Sources:
     if missing := [ref for ref in board.refs if ref not in letters]:
         raise NoLettersError(missing)
     return Sources(
+        demo=True,
         open_board=lambda: nullcontext(board),
         profile_file=PROFILE_FILE,
         me_file=ME_FILE,
