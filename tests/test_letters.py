@@ -133,9 +133,19 @@ async def _ready(api: httpx.AsyncClient, writer: WaitingWriter) -> str:
 
 
 async def _decide(
-    api: httpx.AsyncClient, run_id: str, version: int, action: str, **parts: object
+    api: httpx.AsyncClient,
+    run_id: str,
+    version: int,
+    action: str,
+    etag: str | None = None,
+    **parts: object,
 ) -> httpx.Response:
-    decision = {"version": version, "action": action, **parts}
+    """As a page does it that shows this ``version``. An old page passes its etag."""
+    if etag is None:
+        letter = (await api.get(f"/letters/{run_id}")).json()
+        assert letter["version"] == version
+        etag = letter["etag"]
+    decision = {"etag": etag, "action": action, **parts}
     return await api.post(f"/letters/{run_id}/decision", json=decision)
 
 
@@ -187,6 +197,7 @@ async def test_a_letter_from_the_click_to_the_review(
         "problems": [],
         "left_out": [],
         "pages": 0,
+        "etag": new["etag"],
     }
     assert start <= datetime.fromisoformat(new["changed_at"]) <= datetime.now(UTC)
     assert (await api.get(f"/letters/{new['run_id']}")).json() == new
@@ -206,6 +217,7 @@ async def test_a_letter_from_the_click_to_the_review(
     assert ready == new | {
         "version": 1,
         "changed_at": ready["changed_at"],
+        "etag": ready["etag"],
         "state": {"kind": "review"},
         "text": "Sehr geehrte Damen und Herren,\n\n"
         "seit 2022 baue ich Webanwendungen.\n\n"
@@ -441,6 +453,7 @@ async def test_an_edit_is_a_new_version_to_review(
         "version": 2,
         "state": {"kind": "review"},
         "changed_at": answer.json()["changed_at"],
+        "etag": answer.json()["etag"],
         "recipient": ["Neu AG", "Bonn"],
         "has_address_from_ad": False,
         "text": "Mein Text.",
@@ -449,9 +462,9 @@ async def test_an_edit_is_a_new_version_to_review(
         "facts": old["facts"] | {"T1": typed},
     }
 
-    old_tab = await _decide(api, run_id, 1, "approve")
+    old_tab = await _decide(api, run_id, 1, "approve", etag=old["etag"])
     assert old_tab.status_code == 409
-    assert old_tab.json() == {"detail": "version 1 is not the last one, version 2 is"}
+    assert old_tab.json() == {"detail": "the letter has changed since you have seen it"}
     assert (await api.get(f"/letters/{run_id}")).json() == answer.json()
 
 
@@ -726,7 +739,7 @@ async def test_an_old_run_without_any_values(api: httpx.AsyncClient) -> None:
 async def test_an_unknown_letter(
     method: str, path: str, api: httpx.AsyncClient
 ) -> None:
-    body = {"version": 1, "action": "approve"} if path.endswith("decision") else None
+    body = {"etag": "abc", "action": "approve"} if path.endswith("decision") else None
     answer = await api.request(method, path, json=body)
     assert answer.status_code == 404
     assert answer.json() == {"detail": "there is no such letter"}
@@ -735,9 +748,9 @@ async def test_an_unknown_letter(
 @pytest.mark.parametrize(
     "body",
     [
-        pytest.param({"action": "approve"}, id="no-version"),
-        pytest.param({"version": 1, "action": "send_back"}, id="no-comment"),
-        pytest.param({"version": 1, "action": "edit", "subject": [" "]}, id="subject"),
+        pytest.param({"action": "approve"}, id="no-etag"),
+        pytest.param({"etag": "abc", "action": "send_back"}, id="no-comment"),
+        pytest.param({"etag": "abc", "action": "edit", "subject": [" "]}, id="subject"),
     ],
 )
 async def test_a_decision_that_makes_no_sense(

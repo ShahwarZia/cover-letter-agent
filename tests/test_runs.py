@@ -472,13 +472,13 @@ async def test_an_approval_after_a_bug_in_the_correction_first_shows_the_letter(
     _assert_exported(exported, not_corrected)
 
 
-@pytest.mark.parametrize("version", [None, 2])
+@pytest.mark.parametrize("names_it", [False, True])
 async def test_an_approval_never_exports_a_letter_that_i_have_not_reviewed(
-    version: int | None, db: Path, letters: Path
+    names_it: bool, db: Path, letters: Path
 ) -> None:
     """I send letter 1 back and press Ctrl+C while the model corrects letter 2.
 
-    The web page names the version that it shows me. That is no review yet: if the
+    The web page names the letter that it shows me. That is no review yet: if the
     program stops a bit earlier, before the check, the page can't show me the problems.
     """
     writer = SlowWriter(DRAFT, FALSE_DRAFT)
@@ -490,37 +490,80 @@ async def test_an_approval_never_exports_a_letter_that_i_have_not_reviewed(
     async with _open_runs(db, letters, BrokenWriter()) as runs:
         [stopped] = await runs.pending()
         assert (stopped.status, stopped.version) == ("unfinished", 2)
+        etag = stopped.etag if names_it else None
         with pytest.raises(NotReviewedError, match="^version 2 was not exp") as caught:
-            await runs.decide(first.run_id, APPROVE, version=version)
+            await runs.decide(first.run_id, APPROVE, etag=etag)
         assert not letters.exists()
         shown = caught.value.letter
         assert shown == replace(stopped, status="waiting")
         assert shown.paragraphs == _in_letter(FALSE_DRAFT)
         assert shown.problems == (PROBLEM,)
 
-        exported = await runs.decide(first.run_id, APPROVE, version=version)
+        exported = await runs.decide(first.run_id, APPROVE, etag=etag)
     _assert_exported(exported, shown)
 
 
 @pytest.mark.parametrize(
     "decision", [APPROVE, SEND_BACK, Decision(action="edit", text="Mein Text")]
 )
-async def test_a_decision_on_an_older_version_changes_nothing(
+async def test_a_decision_on_an_older_letter_changes_nothing(
     decision: Decision, db: Path, letters: Path
 ) -> None:
     """The page in one tab still shows letter 1, and I have sent it back in another."""
     async with _open_runs(db, letters, FakeWriter()) as runs:
         first = await runs.start(SAMPLE)
-        second = await runs.decide(first.run_id, SEND_BACK, version=1)
-        with pytest.raises(
-            OutdatedError, match="^version 1 is not the last one, version 2 is$"
-        ):
-            await runs.decide(first.run_id, decision, version=1)
+        second = await runs.decide(first.run_id, SEND_BACK, etag=first.etag)
+        with pytest.raises(OutdatedError, match="changed since you have seen it"):
+            await runs.decide(first.run_id, decision, etag=first.etag)
         assert await runs.get(first.run_id) == second
         assert not letters.exists()
 
-        decided = await runs.decide(first.run_id, decision, version=2)
+        decided = await runs.decide(first.run_id, decision, etag=second.etag)
     assert decided != second
+
+
+class EditedMeanwhile:
+    """While it writes letter 2, I edit letter 1 in another window."""
+
+    def __init__(self, db: Path, letters: Path, run_id: str) -> None:
+        self._db, self._letters, self._run_id = db, letters, run_id
+        self.edited: Letter | None = None
+
+    async def write(self, request: LetterRequest) -> Draft:
+        async with _open_runs(self._db, self._letters, BrokenWriter()) as runs:
+            edit = Decision(action="edit", text="Mein Text")
+            self.edited = await runs.decide(self._run_id, edit)
+        return DRAFT
+
+
+async def test_two_windows_can_save_the_same_version_but_not_the_same_etag(
+    db: Path, letters: Path
+) -> None:
+    """The page shows my text. The other letter must not go out with my click."""
+    async with _open_runs(db, letters, FakeWriter()) as runs:
+        first = await runs.start(SAMPLE)
+        await runs.decide(first.run_id, SEND_BACK, write=False)
+    other_window = EditedMeanwhile(db, letters, first.run_id)
+    async with _open_runs(db, letters, other_window) as runs:
+        written = await runs.retry(first.run_id)
+        mine = other_window.edited
+        assert mine is not None
+        assert (written.version, mine.version) == (2, 2)
+        assert written.text != mine.text
+        with pytest.raises(OutdatedError):
+            await runs.decide(first.run_id, APPROVE, etag=mine.etag)
+    assert not letters.exists()
+
+
+def test_the_heading_belongs_to_the_etag() -> None:
+    letter = Letter("run", None, "waiting", 1, "Text", (), "")
+    others = (
+        replace(letter, text="Anderer Text"),
+        replace(letter, recipient=("Muster AG",)),
+        replace(letter, subject=("Bewerbung",)),
+    )
+    assert len({letter.etag, *(other.etag for other in others)}) == 4
+    assert replace(letter, version=2).etag == letter.etag
 
 
 async def test_a_run_stopped_right_after_a_step_goes_on_with_what_show_prints(

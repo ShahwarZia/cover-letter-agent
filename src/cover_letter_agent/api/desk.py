@@ -109,6 +109,7 @@ class Sender(BaseModel):
 class LetterDetails(LetterSummary):
     """All that you need for a review."""
 
+    etag: str  # of this letter. A decision has to name it
     changed: tuple[str, ...]  # "profile", "me": the last decision found them changed
     sender: Sender | None  # None only if job is None
     recipient: tuple[str, ...]  # the company and its address, line by line
@@ -184,10 +185,8 @@ class Desk:
             self._queue.add(run_id)
             return await self._get(run_id)
 
-    async def decide(
-        self, run_id: str, decision: Decision, version: int
-    ) -> LetterDetails:
-        """``version`` is the one that you have seen. A send back goes into the queue.
+    async def decide(self, run_id: str, decision: Decision, etag: str) -> LetterDetails:
+        """``etag`` is of the letter that you have seen. A send back is queued.
 
         Raises ``BeingWrittenError`` and what ``LetterRuns.decide`` raises, but never
         ``StepError``. That one means that your approval is saved and only the export
@@ -196,7 +195,7 @@ class Desk:
         async with self._lock:
             self._refuse_if_in_queue(run_id)
             try:
-                await self._runs.decide(run_id, decision, version=version, write=False)
+                await self._runs.decide(run_id, decision, etag=etag, write=False)
             except StepError as exc:
                 self._queue.reasons[run_id] = why_it_failed(exc)
             if decision.action == "send_back":
@@ -268,6 +267,7 @@ class Desk:
             version=letter.version,
             state=self._state(letter, in_queue),
             changed_at=_changed_at(letter),
+            etag=letter.etag,
             changed=letter.changed,
             sender=_sender(await self._runs.contact(letter)),
             recipient=letter.recipient,

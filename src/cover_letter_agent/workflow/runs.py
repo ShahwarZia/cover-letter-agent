@@ -1,11 +1,13 @@
 """Saved runs: create, start, show, decide on, retry or discard one, and list them."""
 
 import asyncio
+import json
 from collections.abc import AsyncGenerator, Callable, Iterable, Sequence
 from contextlib import asynccontextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal, cast
 from uuid import uuid4
@@ -75,6 +77,16 @@ class Letter:
     changed_at: datetime | None = field(default=None, compare=False)
 
     @property
+    def etag(self) -> str:
+        """A fingerprint of all that you approve. Another letter has another one.
+
+        The version doesn't say which letter it is: if two windows write at the same
+        time, both can save the same number.
+        """
+        seen = json.dumps([self.recipient, self.subject, self.text])
+        return sha256(seen.encode()).hexdigest()[:16]
+
+    @property
     def takes_decision(self) -> bool:
         """After a failed or stopped step the last text is still saved, if any.
 
@@ -134,12 +146,10 @@ class NoDecisionError(Exception):
 
 
 class OutdatedError(Exception):
-    """The decision is about an older version, so you haven't seen the last one."""
+    """The decision is about another letter, so you haven't seen the last one."""
 
-    def __init__(self, seen: int, letter: Letter) -> None:
-        super().__init__(
-            f"version {seen} is not the last one, version {letter.version} is"
-        )
+    def __init__(self) -> None:
+        super().__init__("the letter has changed since you have seen it")
 
 
 class NotReviewedError(Exception):
@@ -352,7 +362,7 @@ class LetterRuns:
         run_id: str,
         decision: Decision,
         *,
-        version: int | None = None,
+        etag: str | None = None,
         write: bool = True,
     ) -> Letter:
         """Raises ``UnknownRunError``, ``NoDecisionError`` or ``StepError``.
@@ -361,8 +371,8 @@ class LetterRuns:
         starts an unknown run from the top and ignores the answer to a finished
         one.
 
-        ``version`` is the one that you have seen, if the caller knows it. If it isn't
-        the last one any more, this raises ``OutdatedError``.
+        ``etag`` is the one of the letter that you have seen, if the caller knows it.
+        If the letter is another one by now, this raises ``OutdatedError``.
 
         With ``write=False``, a send back only saves your comment, and ``retry`` writes
         the new letter. The other two decisions never write one.
@@ -379,8 +389,8 @@ class LetterRuns:
         letter = await self.get(run_id)
         if not letter.takes_decision:
             raise NoDecisionError(letter)
-        if version is not None and version != letter.version:
-            raise OutdatedError(version, letter)
+        if etag is not None and etag != letter.etag:
+            raise OutdatedError
         snapshot = await self._last_save(run_id)
         state = cast(LetterState, snapshot.values)
         saved = Inputs.model_validate(state["inputs"])
@@ -397,7 +407,7 @@ class LetterRuns:
         if letter.status != "waiting" or unseen_heading:
             letter = await self._back_to_review(run_id, state)
             unseen_letter = letter.version > letter.decided
-            # Also if you name its version. The run may have stopped before the check,
+            # Also if you name its etag. The run may have stopped before the check,
             # and then nothing has shown you the problems of this letter.
             if decision.action == "approve" and (unseen_letter or unseen_heading):
                 raise NotReviewedError(letter)
