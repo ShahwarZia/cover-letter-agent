@@ -191,13 +191,33 @@ def test_the_search_never_mixes_in_a_second_company() -> None:
 def test_if_my_text_names_the_other_company_it_has_to_name_both() -> None:
     text = f"{UNNAMED.text} Bei Beispiel Daten habe ich vorher mit MySQL gearbeitet."
     facts, claims = _check([INTRO.text, text], written=(INTRO, UNNAMED))
-    # A sentence that names a company may use all its facts. So only the company is
-    # missing, and F7 shares more words with the paragraph than F8.
-    assert facts == ["F1 F3 F7"]
+    # F7 for the company, and F8 because it names MySQL.
+    assert facts == ["F1 F3 F7 F8"]
     assert {claim.reason for claim in claims} == {
         "it uses F1 from Muster Praxissoftware, but names only Beispiel Daten",
         "it uses F3 from Muster Praxissoftware, but names only Beispiel Daten",
     }
+
+
+@pytest.mark.parametrize(
+    ("text", "facts"),
+    [
+        ("Bei Beispiel Daten habe ich vorher mit MySQL gearbeitet.", "F7 F8"),
+        ("Bei Beispiel Daten habe ich von 2015 bis 2018 gearbeitet.", "F7"),
+    ],
+)
+def test_a_company_and_a_technology_bring_the_fact_that_names_it(
+    text: str, facts: str
+) -> None:
+    """Any fact of the company is enough for the check. But I want to read the right
+    one next to my sentence."""
+    assert _check([*TEXTS, text]) == ([facts], [])
+
+
+def test_a_fact_of_the_paragraph_that_names_the_technology_is_enough() -> None:
+    """F3 has Vue, so F2 of the same company is not added for it."""
+    text = JOB.text.replace("Dort habe", "Bei Muster Praxissoftware habe")
+    assert _check([INTRO.text, text]) == (["F1 F3 F4"], [])
 
 
 TEAM = Paragraph(

@@ -127,6 +127,15 @@ class Comparison:
             return not shown.isdisjoint(lengths(claim.words).values())
         return claim.kind == "company" and fact.place == claim.words
 
+    def at_companies(self, text: str) -> Iterator[tuple[str, str, str]]:
+        """Sentence, company and technology, where a sentence names the last two."""
+        for sentence in claims_in(text, self._company):
+            rest = without_names(sentence, {*self._employers, self._company})
+            technologies, _ = self._technologies.take_out(rest)
+            for company in sorted(self._employers_in(sentence)):
+                for technology in technologies:
+                    yield sentence, company, technology
+
     def jobs(self) -> list[str]:
         """The facts that say from when to when you worked somewhere."""
         return [

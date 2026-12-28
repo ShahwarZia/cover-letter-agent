@@ -5,6 +5,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from cover_letter_agent.claims.compare import Comparison, Found
 from cover_letter_agent.claims.edited import Before, main_words
 from cover_letter_agent.claims.names import has_name
+from cover_letter_agent.claims.technologies import shows
 from cover_letter_agent.claims.times import lengths
 from cover_letter_agent.writer.types import Paragraph
 
@@ -30,6 +31,7 @@ class _Search:
     ) -> None:
         self._comparison = comparison
         self._paragraph = paragraph
+        self._before = before
         self._is_first = is_first
         # What the writer got wrong stays wrong. Otherwise a mistake of the writer
         # would look right after you have only corrected a comma.
@@ -49,8 +51,35 @@ class _Search:
             if not fact_ids:
                 break
             paragraph = _plus(paragraph, fact_ids)
+        paragraph = self._with_the_technology(paragraph)
         rest = [c for c in self._claims(paragraph) if not (parts and c.kind == "part")]
         return paragraph, [self._where(claim) for claim in [*parts, *rest]]
+
+    def _with_the_technology(self, paragraph: Paragraph) -> Paragraph:
+        """For "Bei Beispiel Daten ... mit MySQL" also the fact there that has MySQL.
+
+        Any fact of a named company is enough for the check, so MySQL is never missing.
+        But next to your sentence you want to read about MySQL. Only for the sentences
+        that you have typed.
+        """
+        written = {s for s, _, _ in self._comparison.at_companies(self._before.text)}
+        for sentence, company, technology in self._comparison.at_companies(
+            paragraph.text
+        ):
+            naming = [
+                fact
+                for fact in self._comparison.facts.values()
+                if fact.kind == "work"
+                and fact.place == company
+                and shows(fact.text, technology)
+            ]
+            there = any(fact.fact_id in paragraph.facts for fact in naming)
+            if sentence in written or there or not naming:
+                continue
+            words = main_words(sentence)
+            best = max(naming, key=lambda fact: len(words & main_words(fact.text)))
+            paragraph = _plus(paragraph, [best.fact_id])
+        return paragraph
 
     def _best(self, paragraph: Paragraph) -> list[str]:
         """The facts to add, or none.
