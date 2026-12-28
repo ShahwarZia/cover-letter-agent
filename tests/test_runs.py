@@ -1,6 +1,6 @@
 import asyncio
 import sqlite3
-from collections.abc import AsyncIterator, Coroutine
+from collections.abc import Coroutine
 from contextlib import AbstractAsyncContextManager, closing
 from dataclasses import replace
 from pathlib import Path
@@ -13,7 +13,6 @@ from langgraph.checkpoint.base import (
     ChannelVersions,
     Checkpoint,
     CheckpointMetadata,
-    CheckpointTuple,
     empty_checkpoint,
 )
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -1437,19 +1436,22 @@ async def test_a_run_that_another_window_deletes_meanwhile_is_not_in_the_list(
     db: Path, letters: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The list reads the IDs first and then each run."""
-    read_ids = AsyncSqliteSaver.alist
+    read_ids = LetterRuns._run_ids
     async with _open_runs(db, letters, FakeWriter()) as runs:
         kept, deleted = await runs.start(SAMPLE), await runs.start(SAMPLE)
 
-        async def alist(
-            self: AsyncSqliteSaver, config: RunnableConfig | None
-        ) -> AsyncIterator[CheckpointTuple]:
-            async for saved in read_ids(self, config):
-                yield saved
-            await self.adelete_thread(deleted.run_id)
+        async def run_ids(self: LetterRuns) -> list[str]:
+            ids = await read_ids(self)
+            await self.discard(deleted.run_id)
+            return ids
 
-        monkeypatch.setattr(AsyncSqliteSaver, "alist", alist)
+        monkeypatch.setattr(LetterRuns, "_run_ids", run_ids)
         assert await runs.all() == [kept]
+
+
+async def test_a_new_file_has_an_empty_list(db: Path, letters: Path) -> None:
+    async with _open_runs(db, letters, FakeWriter()) as runs:
+        assert await runs.all() == []
 
 
 async def test_tracing_is_off_in_every_step(db: Path, letters: Path) -> None:

@@ -465,14 +465,8 @@ class LetterRuns:
 
     async def all(self) -> list[Letter]:
         """Every run, also the exported ones, the last changed first."""
-        # Read all IDs before the first get(): alist() holds the saver's lock
-        # until it is done. It yields every save of a run, the newest first.
-        saved_ids = [
-            saved.config["configurable"]["thread_id"]
-            async for saved in self._saver.alist(None)
-        ]
         letters = []
-        for run_id in dict.fromkeys(saved_ids):
+        for run_id in await self._run_ids():
             # Unknown: another window has deleted this run since we read its ID.
             with suppress(UnknownRunError):
                 letters.append(await self.get(run_id))
@@ -481,6 +475,20 @@ class LetterRuns:
     async def pending(self) -> list[Letter]:
         """The runs that are not exported yet, the last changed first."""
         return [letter for letter in await self.all() if letter.status != "exported"]
+
+    async def _run_ids(self) -> list[str]:
+        """The IDs of all runs, the last changed first.
+
+        With SQL, because ``alist()`` reads every save of every run, and each change of
+        a letter adds a few. An ID of a save starts with its time, so they sort by it.
+        """
+        await self._saver.setup()  # a new file has no tables yet
+        query = (
+            "SELECT thread_id FROM checkpoints "
+            "GROUP BY thread_id ORDER BY MAX(checkpoint_id) DESC"
+        )
+        async with self._saver.lock, self._saver.conn.execute(query) as cursor:
+            return [run_id for (run_id,) in await cursor.fetchall()]
 
     async def _last_save(self, run_id: str) -> StateSnapshot:
         """Raises ``UnknownRunError``. LangGraph only returns an empty snapshot then."""
