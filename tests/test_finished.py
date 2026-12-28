@@ -22,7 +22,7 @@ def _with_fact(fact_id: str, text: str) -> Inputs:
 
 def _reasons(text: str, inputs: Inputs = INPUTS) -> list[str]:
     """For a paragraph that I have typed."""
-    _, claims = check_paragraphs([text], LETTER, inputs, TODAY)
+    claims = check_paragraphs([text], LETTER, inputs, TODAY).claims
     return [claim.reason for claim in claims]
 
 
@@ -82,7 +82,7 @@ def test_what_a_fact_shows(fact: str, shown: bool) -> None:
 
 def test_a_writer_cant_hide_a_degree_by_naming_no_fact() -> None:
     paragraph = Paragraph(facts=(), text="Ich habe einen Master.")
-    _, claims = check_paragraphs([paragraph.text], [paragraph], INPUTS, TODAY)
+    claims = check_paragraphs([paragraph.text], [paragraph], INPUTS, TODAY).claims
     assert [claim.words for claim in claims] == ["", "Master"]
 
 
@@ -131,7 +131,7 @@ def test_what_the_model_wrote_about_the_job_of_the_demo(sentence: str) -> None:
     profile = load_sample().profile.model_validate_json(PROFILE_FILE.read_bytes())
     inputs = INPUTS.model_copy(update={"me": load_me(ME_FILE), "profile": profile})
     paragraph = Paragraph(facts=("F1",), text=sentence)
-    _, claims = check_paragraphs([sentence], [paragraph], inputs, TODAY)
+    claims = check_paragraphs([sentence], [paragraph], inputs, TODAY).claims
     assert [claim.reason.split(", ")[-1] for claim in claims] == [
         "but this job has an end (F1)"
     ]

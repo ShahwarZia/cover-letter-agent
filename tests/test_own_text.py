@@ -23,11 +23,18 @@ def _check(
     inputs: Inputs = INPUTS,
 ) -> tuple[list[str], list[Claim]]:
     """The facts of the paragraphs that are not as written, and the claims."""
-    paragraphs, claims = check_paragraphs(texts, written, inputs, date(2026, 12, 27))
+    paragraphs, claims, typed = check_paragraphs(
+        texts, written, inputs, date(2026, 12, 27)
+    )
     assert [paragraph.text for paragraph in paragraphs] == list(texts)
     assert all(claim.words in texts[claim.paragraph - 1] for claim in claims)
     unchanged = [paragraph.text for paragraph in written]
-    facts = [" ".join(p.facts) for p in paragraphs if p.text not in unchanged]
+    # Without the typed facts, which tests/test_typed.py is about.
+    facts = [
+        " ".join(i for i in p.facts if i not in typed)
+        for p in paragraphs
+        if p.text not in unchanged
+    ]
     return facts, claims
 
 
@@ -133,7 +140,7 @@ def test_a_new_paragraph_that_is_true(text: str, facts: str) -> None:
 def test_a_new_paragraph_that_no_fact_shows(text: str, words: str, reason: str) -> None:
     facts, claims = _check([*TEXTS, text])
     assert facts == [""]
-    assert claims == [Claim(paragraph=5, words=words, reason=reason)]
+    assert claims == [Claim(paragraph=5, words=words, reason=reason, typed=True)]
 
 
 @pytest.mark.parametrize(

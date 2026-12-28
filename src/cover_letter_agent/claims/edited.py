@@ -46,7 +46,7 @@ def find_written(
 
 def main_words(text: str) -> set[str]:
     """Without the short ones like "mit", and only the start: "baue" and "bauen"."""
-    return {word[:6] for word in _words(text) if len(word) > 3}
+    return {word[:6] for word in words_of(text) if len(word) > 3}
 
 
 def _is_same(text: str, written: str) -> bool:
@@ -59,7 +59,7 @@ def _is_same(text: str, written: str) -> bool:
 
 def _is_from(text: str, written: str) -> bool:
     """Most of it was written there, or half of what was written there is in it."""
-    new, old = _words(text), _words(written)
+    new, old = words_of(text), words_of(written)
     blocks = SequenceMatcher(None, old, new, autojunk=False).get_matching_blocks()
     shared = sum(block.size for block in blocks if block.size >= _RUN)
     return shared > 0 and (shared >= 0.7 * len(new) or shared >= 0.5 * len(old))
@@ -72,7 +72,8 @@ def _is_still_there(fact: str, written: str, text: str) -> bool:
     return not before or 2 * len(now) >= len(before)
 
 
-def _words(text: str) -> list[str]:
+def words_of(text: str) -> list[str]:
+    """Whole words, small letters: "Master" is not the start of "Masterarbeit"."""
     return re.findall(r"\w+", text.casefold())
 
 

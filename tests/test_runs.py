@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator, Coroutine
 from contextlib import AbstractAsyncContextManager, closing
 from dataclasses import replace
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import pytest
 from job_match_agent.profile import Language
@@ -93,6 +93,14 @@ def _in_letter(draft: Draft) -> tuple[Paragraph, ...]:
         for paragraph, text in zip(draft.paragraphs, texts, strict=True)
     )
     return (*written, *_no_facts(INVITATION, GREETING))
+
+
+def _typed(text: str) -> dict[str, Any]:  # Any: fields of different types
+    """A letter that is one sentence of mine, which no fact shows."""
+    return {
+        "paragraphs": (Paragraph(facts=("T1",), text=text),),
+        "typed": (("T1", text),),
+    }
 
 
 def _no_facts(*texts: str) -> tuple[Paragraph, ...]:
@@ -319,9 +327,10 @@ async def test_a_review_shows_the_facts_that_the_letter_names(
             "F4": NamedFact(SAMPLE.me.facts["F4"], Place(kind="education")),
             "L1": NamedFact("Sprachen: Deutsch fließend, Englisch sehr gut", None),
         }
-        # The text is mine now, so no fact belongs to it any more.
+        # The text is mine now, so only a typed fact belongs to it.
         edit = Decision(action="edit", text="Mein Text")
-        assert await runs.facts(await runs.decide(letter.run_id, edit)) == {}
+        mine = {"T1": NamedFact("Mein Text", None)}
+        assert await runs.facts(await runs.decide(letter.run_id, edit)) == mine
         # Another window can delete the run while this one still has the letter.
         await runs.discard(letter.run_id)
         with pytest.raises(UnknownRunError):
@@ -637,7 +646,7 @@ async def test_a_run_saved_by_older_code_shows_its_heading_before_an_export(
         with pytest.raises(NotReviewedError) as caught:
             await runs.decide("old", APPROVE)
         # The check has run now, so it has its paragraphs too.
-        assert caught.value.letter == replace(old, paragraphs=_no_facts("Alter Brief"))
+        assert caught.value.letter == replace(old, **_typed("Alter Brief"))
         assert not letters.exists()
         assert (await runs.decide("old", APPROVE)).status == "exported"
 
@@ -656,7 +665,7 @@ async def test_a_retry_of_an_old_export_first_shows_the_heading_too(
             failed,
             status="waiting",
             failed_step="",
-            paragraphs=_no_facts("Alter Brief"),
+            **_typed("Alter Brief"),
         )
         assert not letters.exists()
         assert (await runs.decide("old", APPROVE)).status == "exported"
@@ -865,9 +874,10 @@ async def test_an_edited_letter_waits_again_with_its_problems(
         path="",
         recipient=letter.recipient,
         subject=letter.subject,
-        paragraphs=_no_facts(my_text.strip()),
+        paragraphs=(Paragraph(facts=("T1",), text=my_text.strip()),),
         gaps=letter.gaps,
         decided=2,  # not 1: I wrote version 2 myself, so I know it
+        typed=(("T1", " ".join(my_text.split())),),
     )
 
 
@@ -1173,8 +1183,8 @@ async def test_after_a_failed_or_stopped_send_back_the_last_letter_can_be_edited
         sent_back,
         version=2,
         text="Mein Text",
-        paragraphs=_no_facts("Mein Text"),
         decided=2,
+        **_typed("Mein Text"),
     )
 
 

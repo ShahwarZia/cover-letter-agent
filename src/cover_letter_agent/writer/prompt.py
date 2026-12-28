@@ -99,6 +99,11 @@ def _by_place(request: LetterRequest) -> str:
         else:
             heading = _heading(request.places.get(fact_id))
         groups.setdefault(heading, []).append(f"{fact_id}: {fact}")
+    for fact_id, sentence in request.typed.items():
+        # prompt.md names this heading
+        groups.setdefault("Written by the applicant", []).append(
+            f"{fact_id}: {sentence}"
+        )
     return "\n\n".join(
         "\n".join([f"{heading}:", *facts]) for heading, facts in groups.items()
     )

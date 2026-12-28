@@ -98,12 +98,17 @@ class _Source:
 
 
 class Comparison:
-    def __init__(self, inputs: Inputs, today: date) -> None:
+    def __init__(
+        self, inputs: Inputs, today: date, typed: Mapping[str, str] | None = None
+    ) -> None:
+        """``typed`` are the typed facts of the one paragraph that you compare."""
         me = inputs.me
         self._facts = {
             fact_id: _to_fact(fact_id, text, me.places.get(fact_id))
             for fact_id, text in all_facts(me.facts, inputs.profile.languages).items()
         }
+        for fact_id, text in (typed or {}).items():
+            self._facts[fact_id] = Fact(fact_id, text, "typed", "your own words")
         self._employers = {f.place for f in self._facts.values() if f.kind == "work"}
         self._company = short_name(inputs.job.employer)
         skills = inputs.profile.skills
@@ -171,15 +176,18 @@ class Comparison:
     def _no_such_degree(self, sentence: str) -> Iterator[Found]:
         """Any fact can show it: you have it or not, wherever you write it."""
         for degree in claimed_degrees(sentence):
+            # What you have typed yourself counts as you say it, also "gerade".
             if not any(
-                shows_degree(fact.text, degree) for fact in self._facts.values()
+                shows_degree(fact.text, degree)
+                or (fact.kind == "typed" and degree in claimed_degrees(fact.text))
+                for fact in self._facts.values()
             ):
                 yield Found(degree, f"{degree} is in none of your facts", "degree")
 
     def _job_has_ended(self, sentence: str) -> Iterator[Found]:
         """A writer likes "Zurzeit arbeite ich bei ...", also after your last job."""
         works_now = _WORKS_NOW.search(sentence)
-        if works_now is None:
+        if works_now is None or self._is_typed(works_now.group()):
             return
         named = self._employers_in(sentence)
         jobs = [
@@ -191,6 +199,24 @@ class Comparison:
             words = works_now.group()
             ids = ", ".join(fact.fact_id for fact in jobs)
             yield Found(words, f'"{words}", but this job has an end ({ids})')
+
+    def says(self, text: str) -> set[object]:
+        """The names, numbers and degrees of a text, however they are written."""
+        rest = without_names(text, {*self._employers, self._company})
+        technologies, rest = self._technologies.take_out(rest)
+        return {
+            *(technology.casefold() for technology in technologies),
+            *numbers(rest).values(),
+            *lengths(text).values(),
+            *self._employers_in(text),
+            *claimed_degrees(text),
+        }
+
+    def _is_typed(self, words: str) -> bool:
+        return any(
+            fact.kind == "typed" and words.casefold() in fact.text.casefold()
+            for fact in self._facts.values()
+        )
 
     def at_companies(self, text: str) -> Iterator[tuple[str, str, str]]:
         """Sentence, company and technology, where a sentence names the last two."""
@@ -239,9 +265,9 @@ class Comparison:
     ) -> Iterator[Found]:
         """You developed it with others, but it sounds as if you did it alone."""
         if _OWN_PROJECT.search(sentence):
-            facts = [fact for fact in facts if fact.kind == "own_project"]
+            facts = [f for f in facts if f.kind in ("own_project", "typed")]
         elif employers := self._employers_in(sentence):
-            facts = [fact for fact in facts if fact.place in employers]
+            facts = [f for f in facts if f.place in employers or f.kind == "typed"]
         together = [f.fact_id for f in facts if "mitentwickelt" in f.text.casefold()]
         alone = any(_ALONE.search(fact.text) for fact in facts)
         developed = _DEVELOPED.search(sentence)
@@ -275,6 +301,9 @@ class Comparison:
             if any(fact.kind == "about_me" for fact in facts):
                 places.append("about_me")  # no real place, so it can be from here
             this_job = self._of(places)
+            # A typed fact of this paragraph counts for any company.
+            typed = [fact for fact in facts if fact.kind == "typed"]
+            this_job = _Source(this_job.name, [*this_job.facts, *typed])
             return this_job, this_job
         return _Source(", ".join(fact.fact_id for fact in facts), facts), same_places
 

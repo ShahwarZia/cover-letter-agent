@@ -69,6 +69,8 @@ class Letter:
     decided: int = 0  # the version of your last decision, 0 before the first one
     failed_step: str = ""  # "draft", "check", "fix" or "export", only if it failed
     claims: tuple[Claim, ...] = ()  # the problems of the paragraphs, with their words
+    typed: tuple[tuple[str, str], ...] = ()  # your typed facts: ID and sentence
+    left_out: tuple[str, ...] = ()  # your sentences that the writer has left out
 
     @property
     def takes_decision(self) -> bool:
@@ -261,6 +263,8 @@ class LetterRuns:
             decided=state["decided"],
             failed_step=failed_steps[0] if status == "failed" else "",
             claims=tuple(map(Claim.model_validate, state["claims"])),
+            typed=tuple(state["typed"].items()),
+            left_out=tuple(state["typed"][fact_id] for fact_id in state["left_out"]),
         )
 
     async def facts(self, letter: Letter) -> dict[str, NamedFact]:
@@ -279,6 +283,7 @@ class LetterRuns:
             return {}
         inputs = await self._saved_inputs(letter.run_id)
         texts = all_facts(inputs.me.facts, inputs.profile.languages)
+        texts |= dict(letter.typed)
         named = {fact_id for part in letter.paragraphs for fact_id in part.facts}
         return {
             fact_id: NamedFact(text, inputs.me.places.get(fact_id))

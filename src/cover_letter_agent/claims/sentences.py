@@ -29,12 +29,16 @@ _WISH = re.compile(
 _CAN_OR_HAVE = re.compile(r"\b(?:habe|hatte|war|kann|kenne)\b", re.IGNORECASE)
 
 
+def split_sentences(text: str) -> list[str]:
+    """Each one in one line."""
+    return [" ".join(part.split()) for part in _END.split(text) if part.strip()]
+
+
 def claims_in(text: str, company: str) -> list[str]:
     """Leaves out what is only about the company of the ad, and the wishes."""
-    sentences = [" ".join(sentence.split()) for sentence in _END.split(text)]
     return [
         sentence
-        for sentence in sentences
+        for sentence in split_sentences(text)
         if not _is_about(company, sentence) and not _is_a_wish(sentence)
     ]
 

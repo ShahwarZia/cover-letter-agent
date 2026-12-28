@@ -124,5 +124,5 @@ async def test_a_letter_about_her_job_stays_true() -> None:
     inputs = await _inputs(HOSPITALS)
     for year in (2026, 2036):
         day = date(year, 12, 31)
-        _, claims = check_paragraphs([text], [paragraph], inputs, day)
+        claims = check_paragraphs([text], [paragraph], inputs, day).claims
         assert claims == []

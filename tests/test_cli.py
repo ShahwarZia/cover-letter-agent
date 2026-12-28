@@ -577,7 +577,8 @@ def test_edit_prints_the_problems_and_what_comes_next(
     assert main(["edit", run_id, str(file)]) == 0
     assert capsys.readouterr().err == (
         f"\nrun {run_id}, version 2: waiting for your decision\njob: {JOB}\n"
-        f"{CHECK_ADDRESS}facts: none\nnot in your facts: Kubernetes\n"
+        # My own lines are a typed fact now.
+        f"{CHECK_ADDRESS}facts: paragraph 1: T1\nnot in your facts: Kubernetes\n"
         f"problem: the letter needs 2 pages\n{_next_commands(run_id)}"
     )
     assert main(["list"]) == 0

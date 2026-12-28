@@ -71,6 +71,7 @@ def format_status(letter: Letter) -> str:
             )
         if letter.paragraphs:
             lines += _facts_and_gaps(letter)
+        lines += [f"left out by the writer: {text}" for text in letter.left_out]
         problems = [f"problem: {problem}" for problem in letter.problems]
         lines += problems or ["problems: none"]
     if letter.status != "exported":

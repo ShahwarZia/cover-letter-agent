@@ -411,8 +411,9 @@ async def test_an_edit_is_a_new_version_to_review(
         "recipient": ["Neu AG", "Bonn"],
         "has_address_from_ad": False,
         "text": "Mein Text.",
-        "paragraphs": [{"facts": [], "text": "Mein Text."}],
-        "facts": {},
+        # No fact shows my sentence, so it is a typed fact.
+        "paragraphs": [{"facts": ["T1"], "text": "Mein Text."}],
+        "facts": {"T1": {"text": "Mein Text.", "place": None}},
     }
 
     old_tab = await _decide(api, run_id, 1, "approve")

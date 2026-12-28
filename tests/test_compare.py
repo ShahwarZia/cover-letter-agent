@@ -56,8 +56,7 @@ def _problems(*paragraphs: Paragraph, inputs: Inputs = INPUTS) -> list[str]:
 def _claims(*paragraphs: Paragraph, inputs: Inputs = INPUTS) -> list[Claim]:
     """As the writer gave them: nobody has changed one."""
     texts = [paragraph.text for paragraph in paragraphs]
-    _, claims = check_paragraphs(texts, paragraphs, inputs, today=date(2026, 12, 25))
-    return claims
+    return check_paragraphs(texts, paragraphs, inputs, today=date(2026, 12, 25)).claims
 
 
 INTRO = _paragraph("F5", "Ich habe einen Bachelor.")

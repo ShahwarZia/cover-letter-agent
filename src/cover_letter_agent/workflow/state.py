@@ -14,9 +14,10 @@ class LetterState(TypedDict, total=False):
 
     ``total=False`` lets a step return only the fields it changes.
 
-    A run saved by older code has no ``written``, ``known``, ``paragraphs``, ``gaps``,
-    ``fixes`` and ``decided``. So a step has to read these six with ``state.get()``. It
-    has no ``recipient`` and ``subject`` either, but the step ``check`` adds them.
+    A run saved by older code has no ``written``, ``known``, ``typed``, ``asked``,
+    ``left_out``, ``paragraphs``, ``gaps``, ``fixes`` and ``decided``. So a step has to
+    read these nine with ``state.get()``. It has no ``recipient`` and ``subject``
+    either, but the step ``check`` adds them.
     """
 
     run_id: str
@@ -31,6 +32,11 @@ class LetterState(TypedDict, total=False):
     text: str  # the letter below the heading
     written: list[dict[str, object]]  # the writer's last paragraphs, with their facts
     known: list[dict[str, object]]  # the same from the letters before a send back
+    # Your sentences that no fact shows, by ID: T1, T2, ... Also those that are gone,
+    # so an undo brings everything back.
+    typed: dict[str, str]
+    asked: list[str]  # the typed facts that the writer got at the last send back
+    left_out: list[str]  # those of them that its letter doesn't have
     paragraphs: list[dict[str, object]]  # those of the text as it is now
     gaps: list[str]  # what the ad asks for and no fact shows
     comment: str  # from the last send back
@@ -58,6 +64,9 @@ def new_state(run_id: str, inputs: Inputs | None = None) -> LetterState:
         "text": "",
         "written": [],
         "known": [],
+        "typed": {},
+        "asked": [],
+        "left_out": [],
         "paragraphs": [],
         "gaps": [],
         "comment": "",

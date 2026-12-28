@@ -1,6 +1,6 @@
 """Finds the facts behind the names and numbers that you have typed yourself."""
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 
 from cover_letter_agent.claims.compare import Comparison, Found
 from cover_letter_agent.claims.edited import Before, main_words
@@ -53,7 +53,10 @@ class _Search:
             paragraph = _plus(paragraph, fact_ids)
         paragraph = self._with_the_technology(paragraph)
         rest = [c for c in self._claims(paragraph) if not (parts and c.kind == "part")]
-        return paragraph, [self._where(claim) for claim in [*parts, *rest]]
+        return paragraph, [
+            say_where(self._comparison, claim, self._not_yours)
+            for claim in [*parts, *rest]
+        ]
 
     def _with_the_technology(self, paragraph: Paragraph) -> Paragraph:
         """For "Bei Beispiel Daten ... mit MySQL" also the fact there that has MySQL.
@@ -165,20 +168,19 @@ class _Search:
         kinds = ("place", "one_company")
         return {c for c in self._claims(paragraph) if c.kind in kinds}
 
-    def _where(self, claim: Found) -> Found:
-        """For your own words, the reason says where else they stand."""
-        words = claim.words
-        if claim.kind not in _SHOWN_BY_A_FACT or words in self._not_yours:
-            return claim
-        others = [
-            fact
-            for fact in self._comparison.facts.values()
-            if self._comparison.shows(fact, claim)
-        ]
-        ids = ", ".join(fact.fact_id for fact in others)
-        places = " and ".join(dict.fromkeys(fact.place for fact in others))
-        where = f"is only in {ids} ({places})" if others else "is in none of your facts"
-        return claim._replace(reason=f'"{words}" {where}')
+
+def say_where(
+    comparison: Comparison, claim: Found, not_yours: Collection[str] = ()
+) -> Found:
+    """For your own words, the reason says where else they stand."""
+    words = claim.words
+    if claim.kind not in _SHOWN_BY_A_FACT or words in not_yours:
+        return claim
+    others = [f for f in comparison.facts.values() if comparison.shows(f, claim)]
+    ids = ", ".join(fact.fact_id for fact in others)
+    places = " and ".join(dict.fromkeys(fact.place for fact in others))
+    where = f"is only in {ids} ({places})" if others else "is in none of your facts"
+    return claim._replace(reason=f'"{words}" {where}')
 
 
 def _plus(paragraph: Paragraph, fact_ids: Sequence[str]) -> Paragraph:
