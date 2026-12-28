@@ -65,6 +65,12 @@ def lengths_shown(
     return shown
 
 
+def month_dates(text: str) -> set[tuple[int, int]]:
+    """Year and month of each date that names a month: "Juni 2027", "06/2027"."""
+    dates = (_when(*parts) for parts in _DATE.findall(normalize(text)))
+    return {(year, month) for year, month in dates if month}
+
+
 def has_period(fact: str, today: date) -> bool:
     """It says from when to when."""
     return len(_months(fact, today)) > 0

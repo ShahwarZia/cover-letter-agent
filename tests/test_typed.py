@@ -98,6 +98,28 @@ def test_a_moved_sentence_of_the_writer_is_not_mine() -> None:
     assert checked.typed == {}
 
 
+def test_a_sentence_of_mine_stays_mine_after_the_writer_has_kept_it() -> None:
+    """I bring my old letter back. The writer must not get my salary to "correct"."""
+    first, rest = JOB.text.split(". ", 1)
+    mine = [TEXTS[0], f"{first}. {SALARY} {rest}", *TEXTS[2:]]
+    typed = _check(mine).typed
+    assert typed == {"T1": SALARY}
+
+    kept = Paragraph(facts=("F12", "T1"), text=f"{TEXTS[3]} {SALARY}")
+    # The writer's last letter, and then the one before the send back.
+    checked = _check(mine, (*LETTER[:3], kept, *LETTER), typed)
+    assert checked.typed == typed
+    assert checked.paragraphs[1].facts[-1] == "T1"
+    assert _reasons(checked) == ([], ['"52.000" is in none of your facts'])
+
+
+def test_a_date_with_another_month_is_a_typed_fact() -> None:
+    """A fact says "Mai 2027". The year alone doesn't show my date in June."""
+    sentence = "Ich kann ab dem 1. Juni 2027 anfangen."
+    assert _check(_added(4, sentence)).typed == {"T1": sentence}
+    assert _check(_added(4, sentence.replace("Juni", "Mai"))).typed == {}
+
+
 def test_a_changed_invitation_is_a_sentence_of_mine() -> None:
     mine = "Ich freue mich auf Ihre Antwort."
     checked = _check([*TEXTS, mine, "Mit freundlichen Grüßen"])

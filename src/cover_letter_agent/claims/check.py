@@ -12,6 +12,7 @@ from cover_letter_agent.claims.compare import Comparison, Found
 from cover_letter_agent.claims.edited import Before, find_written
 from cover_letter_agent.claims.search import say_where, search_facts
 from cover_letter_agent.claims.sentences import split_sentences
+from cover_letter_agent.claims.times import month_dates
 from cover_letter_agent.claims.typed import id_for, yours
 from cover_letter_agent.inputs.load import Inputs
 from cover_letter_agent.letter import INVITATION, is_greeting
@@ -163,15 +164,20 @@ class _Check:
                 )
             }
         wrong = [c.words for c in found if c.words and c.words not in theirs]
+        # A writer that has kept your sentence hasn't made it its own.
+        mine = set(self.typed.values())
         writers = {
             sentence
             for paragraph in self.written
             for sentence in split_sentences(paragraph.text)
+            if sentence not in mine
         }
         ids = []
         for sentence, is_new in yours(text, before.text, {*writers, INVITATION}):
-            if any(words in sentence for words in wrong) or (
-                is_new and not self._is_shown(sentence)
+            if (
+                sentence in mine
+                or any(words in sentence for words in wrong)
+                or (is_new and not self._is_shown(sentence))
             ):
                 fact_id = id_for(sentence, self.typed)
                 self.typed[fact_id] = sentence
@@ -179,7 +185,14 @@ class _Check:
         return ids
 
     def _is_shown(self, sentence: str) -> bool:
-        """A fact shows it. "Vielen Dank" has nothing to compare, so no fact does."""
+        """A fact shows it. "Vielen Dank" has nothing to compare, so no fact does.
+
+        For a date with a month, a fact needs the same month and year: "Mai 2027"
+        doesn't show that you can start in June 2027.
+        """
+        facts = self._facts.facts.values()
+        if not month_dates(sentence) <= {d for f in facts for d in month_dates(f.text)}:
+            return False
         alone = Paragraph(facts=(), text=sentence)
         nothing = Before("", ())
         paragraph, found = search_facts(self._facts, alone, nothing, is_first=False)
