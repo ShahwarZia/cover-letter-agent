@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 
 import pytest
-from ba import OTHER_REF, REF, FakeBA, local_client
+from ba import OTHER_REF, REF, FakeBA, job_ad, local_client
 from fastapi.testclient import TestClient
 
 from cover_letter_agent.api.app import create_app
@@ -51,6 +51,7 @@ def test_the_search_and_the_order_come_from_my_profile(
             "failed": 0,
             "gone": 0,
             "not_read": 0,
+            "more_on_board": 0,
         },
         "jobs": [
             {
@@ -111,6 +112,30 @@ def test_the_answer_names_only_the_search_terms_that_were_used(
     used = api.get("/jobs").json()["search"]
     assert used["search_terms"] == ["Vue", "Nuxt", "Node.js", "Python"]
     assert [term for term, _, _ in ba.searches] == used["search_terms"]
+
+
+@pytest.mark.parametrize(
+    ("terms", "sizes"),
+    [(["Vue"], [100]), (["Vue", "Nuxt", "Python"], [33] * 3), (["Vue"] * 4, [25] * 4)],
+)
+def test_the_search_terms_share_the_results(
+    ba: FakeBA, api: TestClient, terms: list[str], sizes: list[int]
+) -> None:
+    assert api.get("/jobs", params={"search_terms": terms}).status_code == 200
+    assert ba.sizes == sizes
+
+
+def test_a_search_reads_up_to_100_ads(ba: FakeBA, api: TestClient) -> None:
+    """And it says how many more the job board has."""
+    refs = [f"10000-{number}-S" for number in range(100)]
+    ba.ads = {ref: job_ad(ref, "Vue 3") for ref in refs}
+    hits = [json.loads(ad) for ad in ba.ads.values()]
+    ba.found = json.dumps(
+        {"maxErgebnisse": 300, "page": 1, "size": 100, "ergebnisliste": hits}
+    ).encode()
+    answer = api.get("/jobs?search_terms=Vue").json()
+    assert {job["ref"] for job in answer["jobs"]} == set(refs)
+    assert answer["counts"]["more_on_board"] == 200
 
 
 @pytest.mark.parametrize(

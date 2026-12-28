@@ -13,13 +13,17 @@ from job_match_agent.profile import Profile
 from job_match_mcp.args import RadiusKm, Ref, SearchTerms, Where
 from job_match_mcp.find import JobBoardDownError, find_jobs, plan_searches
 from job_match_mcp.job import job_ad
-from job_match_mcp.limits import DEFAULT_LIMIT, TIME_BUDGET_S
+from job_match_mcp.limits import TIME_BUDGET_S
 from job_match_mcp.results import JobAd, JobsFound
 from pydantic import BaseModel
 
 from cover_letter_agent.api.errors import Problem
 from cover_letter_agent.api.sources import Sources
 from cover_letter_agent.inputs.load import load_saved_profile
+
+# job-match-mcp reads 30 ads, because its answer goes to a model. You look through the
+# list yourself, so it can be longer. But each ad is one request to the job board.
+MAX_ADS = 100
 
 
 class UsedSearch(BaseModel):
@@ -78,7 +82,14 @@ async def list_jobs(
     """
     searches = plan_searches(profile, search_terms, where, radius_km)
     found = await find_jobs(
-        board, profile, searches, limit=DEFAULT_LIMIT, budget=Budget(TIME_BUDGET_S)
+        board,
+        profile,
+        searches,
+        limit=MAX_ADS,
+        budget=Budget(TIME_BUDGET_S),
+        # Each word is a search of its own. A single word gets all of the results.
+        results_per_search=MAX_ADS // len(searches),
+        max_ads=MAX_ADS,
     )
     if found.counts.failed and not found.jobs:
         # find_jobs raises this only if the searches fail too. An empty list would look

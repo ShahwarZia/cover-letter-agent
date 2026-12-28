@@ -39,6 +39,7 @@ class FakeBA:
             {"maxErgebnisse": 2, "page": 1, "size": 25, "ergebnisliste": hits}
         ).encode()
         self.searches: list[tuple[str, str, int]] = []  # term, place, radius
+        self.sizes: list[int] = []  # how many results each search has asked for
 
     def open(self) -> JobsucheClient:
         transport = httpx.MockTransport(self._answer)
@@ -48,6 +49,7 @@ class FakeBA:
         if request.url.path.endswith("/jobs"):
             asked = request.url.params
             self.searches.append((asked["was"], asked["wo"], int(asked["umkreis"])))
+            self.sizes.append(int(asked["size"]))
             return httpx.Response(self.status, content=self.found)
         ref = base64.b64decode(request.url.path.rpartition("/")[2]).decode()
         if ref not in self.ads:
