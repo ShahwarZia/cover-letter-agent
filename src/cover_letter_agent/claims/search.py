@@ -10,7 +10,7 @@ from cover_letter_agent.claims.times import lengths
 from cover_letter_agent.writer.types import Paragraph
 
 # A fact has to show these. So one that is missing can be added.
-_SHOWN_BY_A_FACT = ("technology", "number", "time", "company")
+_SHOWN_BY_A_FACT = ("technology", "number", "time", "company", "degree")
 
 
 def search_facts(

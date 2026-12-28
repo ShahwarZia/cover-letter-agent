@@ -70,6 +70,15 @@ def has_period(fact: str, today: date) -> bool:
     return len(_months(fact, today)) > 0
 
 
+def has_end(fact: str, today: date) -> bool:
+    """It says when it ended, and that was before today."""
+    plain = normalize(fact)
+    ends = [_when(*match.groups()) for match in _END_DATE.finditer(plain)]
+    if not ends or _until_today(plain):
+        return False
+    return max(ends) < (today.year, today.month)  # without a month it is 0
+
+
 def numbers(text: str) -> dict[str, str]:
     """By their words in the text: "1.000" is the number 1000.
 

@@ -40,6 +40,7 @@ FACTS = {
     ),
     "F6": (Place(kind="about_me"), "Ich plane gern. Ich habe erst 12 Büros besucht."),
     "F7": (OWN, "Ich entwickle einen Bot mit einem Sprachmodell (GitLab CI)."),
+    "F8": (EDUCATION, "Ich habe einen Bachelor."),
 }
 INPUTS = _inputs(FACTS, "LangGraph")
 
@@ -225,6 +226,7 @@ TWO_JOBS = _inputs(
         "F1": (WEB, "Von Januar 2020 bis Dezember 2023 war ich Entwicklerin (Vue 3)."),
         "F2": (SHOP, "Ich habe Berichte automatisiert (Python)."),
         "F3": (EDUCATION, "Von 2015 bis 2020 habe ich an der FHX studiert (Python)."),
+        "F4": (EDUCATION, "Ich habe einen Bachelor."),
     }
 )
 
@@ -280,6 +282,7 @@ STUDIES = _inputs(
     {
         "F1": (WEB, "Von Januar 2020 bis Dezember 2023 war ich Entwicklerin (Vue 3)."),
         "F2": (EDUCATION, "An der FHX habe ich mit Python und PHP gearbeitet."),
+        "F3": (EDUCATION, "Ich habe einen Bachelor."),
     },
     "PHP",
 )

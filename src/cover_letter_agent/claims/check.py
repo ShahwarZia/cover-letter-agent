@@ -63,6 +63,12 @@ def check_paragraphs(
     return paragraphs, list(dict.fromkeys(claims))
 
 
+def real_gaps(gaps: Sequence[str], inputs: Inputs, today: date) -> list[str]:
+    """Without what a fact shows after all. A writer often names such a technology."""
+    comparison = Comparison(inputs, today)
+    return [gap for gap in gaps if not comparison.is_shown(gap)]
+
+
 def _as_written(words: str, text: str) -> str:
     """The words exactly as they stand in the text, so that they can be underlined.
 

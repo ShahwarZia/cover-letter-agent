@@ -6,7 +6,7 @@ from pathlib import Path
 
 from langgraph.types import interrupt
 
-from cover_letter_agent.claims.check import check_paragraphs
+from cover_letter_agent.claims.check import check_paragraphs, real_gaps
 from cover_letter_agent.events import Corrects, NotCorrected, Report
 from cover_letter_agent.export.pdf import (
     ExportError,
@@ -91,6 +91,7 @@ class LetterSteps:
             "paragraphs": _dumped(paragraphs),
             "problems": [*find_problems(letter), *sentences],
             "claims": [claim.model_dump(mode="json") for claim in claims],
+            "gaps": real_gaps(state.get("gaps", []), inputs, date.today()),
         }
 
     async def fix(self, state: LetterState) -> LetterState:

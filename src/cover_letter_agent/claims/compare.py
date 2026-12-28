@@ -8,10 +8,12 @@ from typing import Literal, NamedTuple
 
 from job_match_agent.text import normalize
 
+from cover_letter_agent.claims.degrees import claimed_degrees, shows_degree
 from cover_letter_agent.claims.names import has_name, short_name, without_names
 from cover_letter_agent.claims.sentences import claims_in
 from cover_letter_agent.claims.technologies import Technologies, shows
 from cover_letter_agent.claims.times import (
+    has_end,
     has_period,
     lengths,
     lengths_shown,
@@ -34,6 +36,17 @@ _IN_MY_STUDIES = re.compile(
     r"\w*(?:studi|bachelor|master|ausbildung)",
     re.IGNORECASE,
 )
+# "Zurzeit arbeite ich als ...", but not "... an einem eigenen Projekt"
+_NOW = r"(?:zurzeit|zur zeit|derzeit|aktuell|momentan|im moment)"
+_WORKS_NOW = re.compile(
+    rf"\b(?:{_NOW} arbeite ich|ich arbeite {_NOW})(?= (?:als|bei|für)\b)",
+    re.IGNORECASE,
+)
+# What can stand next to the technologies in a gap without asking for more.
+_FILLER = frozenset(
+    "erste erfahrung erfahrungen grundkenntnisse kenntnis kenntnisse im in mit sowie "
+    "und von".split()
+)
 _DEVELOPED = re.compile(r"\bentwickelte?\b", re.IGNORECASE)  # not "mitentwickelt"
 _TOGETHER = re.compile(
     r"\b(?:wir|\w*teams?|gemeinsam|zusammen|kolleg\w*)\b", re.IGNORECASE
@@ -48,7 +61,15 @@ _ALONE = re.compile(
 # "place": a fact is from somewhere else than the paragraph says. "one_company": the
 # paragraph names only one of its two companies. "part": you did it with others.
 type Kind = Literal[
-    "technology", "number", "time", "company", "place", "one_company", "part", ""
+    "technology",
+    "number",
+    "time",
+    "company",
+    "degree",
+    "place",
+    "one_company",
+    "part",
+    "",
 ]
 
 
@@ -106,11 +127,16 @@ class Comparison:
             if fact_id not in self._facts:
                 yield Found("", f"there is no fact {fact_id}")
         facts = [self._facts[fact_id] for fact_id in ids if fact_id in self._facts]
+        sentences = claims_in(paragraph.text, self._company)
+        # These two look at all your facts, so also without one in the paragraph.
+        for sentence in sentences:
+            yield from self._no_such_degree(sentence)
+            yield from self._job_has_ended(sentence)
         if not facts and not is_yours:
             return  # there is nothing to compare the text with
         yield from self._wrong_employer(paragraph.text, facts)
         yield from _hidden_own_project(paragraph.text, facts)
-        for sentence in claims_in(paragraph.text, self._company):
+        for sentence in sentences:
             yield from self._more_than_a_part(sentence, facts)
             yield from self._not_shown(sentence, facts, is_first=is_first)
 
@@ -126,6 +152,45 @@ class Comparison:
             shown = lengths_shown([fact.text], jobs, self._today)
             return not shown.isdisjoint(lengths(claim.words).values())
         return claim.kind == "company" and fact.place == claim.words
+
+    def is_shown(self, gap: str) -> bool:
+        """It asks only for technologies, and your facts have each of them.
+
+        "Fünf Jahre Berufserfahrung mit Python" asks for more than Python.
+        """
+        names, rest = self._technologies.take_out(gap)
+        return (
+            bool(names)
+            and set(re.findall(r"\w+", rest.casefold())) <= _FILLER
+            and all(
+                any(shows(fact.text, name) for fact in self._facts.values())
+                for name in names
+            )
+        )
+
+    def _no_such_degree(self, sentence: str) -> Iterator[Found]:
+        """Any fact can show it: you have it or not, wherever you write it."""
+        for degree in claimed_degrees(sentence):
+            if not any(
+                shows_degree(fact.text, degree) for fact in self._facts.values()
+            ):
+                yield Found(degree, f"{degree} is in none of your facts", "degree")
+
+    def _job_has_ended(self, sentence: str) -> Iterator[Found]:
+        """A writer likes "Zurzeit arbeite ich bei ...", also after your last job."""
+        works_now = _WORKS_NOW.search(sentence)
+        if works_now is None:
+            return
+        named = self._employers_in(sentence)
+        jobs = [
+            self._facts[fact_id]
+            for fact_id in self.jobs()
+            if not named or self._facts[fact_id].place in named
+        ]
+        if jobs and all(has_end(fact.text, self._today) for fact in jobs):
+            words = works_now.group()
+            ids = ", ".join(fact.fact_id for fact in jobs)
+            yield Found(words, f'"{words}", but this job has an end ({ids})')
 
     def at_companies(self, text: str) -> Iterator[tuple[str, str, str]]:
         """Sentence, company and technology, where a sentence names the last two."""
