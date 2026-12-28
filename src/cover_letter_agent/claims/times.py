@@ -65,6 +65,11 @@ def lengths_shown(
     return shown
 
 
+def has_period(fact: str, today: date) -> bool:
+    """It says from when to when."""
+    return len(_months(fact, today)) > 0
+
+
 def numbers(text: str) -> dict[str, str]:
     """By their words in the text: "1.000" is the number 1000.
 

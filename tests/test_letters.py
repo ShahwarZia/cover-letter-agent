@@ -38,6 +38,11 @@ FACT = (
     "gearbeitet (Vue 3, TypeScript)."
 )
 PROBLEM = "paragraph 1: the number 2018 is not in any fact of Muster Web"  # FALSE_DRAFT
+# The last two paragraphs of every letter that a writer gives.
+CLOSING = [
+    {"facts": [], "text": "Über eine Einladung zu einem Gespräch freue ich mich."},
+    {"facts": [], "text": "Mit freundlichen Grüßen"},
+]
 
 
 @pytest.fixture
@@ -175,7 +180,10 @@ async def test_a_letter_from_the_click_to_the_review(
         "seit 2022 baue ich Webanwendungen.\n\n"
         "Über eine Einladung zu einem Gespräch freue ich mich.\n\n"
         "Mit freundlichen Grüßen",
-        "paragraphs": [{"facts": ["F1"], "text": "Seit 2022 baue ich Webanwendungen."}],
+        "paragraphs": [
+            {"facts": ["F1"], "text": "seit 2022 baue ich Webanwendungen."},
+            *CLOSING,
+        ],
         "facts": {
             "F1": {
                 "text": FACT,
@@ -260,7 +268,7 @@ async def test_an_ad_cant_skip_my_approval(ba: FakeBA) -> None:
         run_id = await _start(api)
         await _until(api, run_id, "review")
         letter = (await api.get(f"/letters/{run_id}")).json()
-        assert letter["paragraphs"] == [paragraph]
+        assert letter["paragraphs"] == [paragraph, *CLOSING]
         assert (await api.get(f"/letters/{run_id}/file")).status_code == 404
     [request] = asked
     assert order in request
@@ -403,9 +411,8 @@ async def test_an_edit_is_a_new_version_to_review(
         "recipient": ["Neu AG", "Bonn"],
         "has_address_from_ad": False,
         "text": "Mein Text.",
-        "paragraphs": [],
+        "paragraphs": [{"facts": [], "text": "Mein Text."}],
         "facts": {},
-        "gaps": [],
     }
 
     old_tab = await _decide(api, run_id, 1, "approve")

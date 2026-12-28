@@ -20,16 +20,29 @@ _SMALL_WORDS = frozenset(
 
 def letter_text(paragraphs: Sequence[str]) -> str:
     """The whole letter. It ends without a name: the export adds it."""
-    first, *others = paragraphs
     return "\n\n".join(
-        [
-            SALUTATION,
-            _small_start(first),
-            *(text[:1].upper() + text[1:] for text in others),
-            INVITATION,
-            GREETING,
-        ]
+        [SALUTATION, *as_in_letter(paragraphs), INVITATION, GREETING],
     )
+
+
+def as_in_letter(paragraphs: Sequence[str]) -> list[str]:
+    """The writer's paragraphs as they stand in the letter.
+
+    After the comma of the salutation, the letter goes on with a small letter. A blank
+    line would make two paragraphs out of one, so it becomes a line break.
+    """
+    first, *others = (re.sub(r"\n\s*\n", "\n", text.strip()) for text in paragraphs)
+    return [_small_start(first), *(text[:1].upper() + text[1:] for text in others)]
+
+
+def split_letter(text: str) -> tuple[str, list[str]]:
+    """The salutation, or "" without one, and the paragraphs below it."""
+    parts = [part.strip() for part in re.split(r"\n\s*\n", text.strip())]
+    first = parts[0]
+    is_salutation = first.endswith((",", "!")) or first.startswith("Sehr geehrte")
+    if is_salutation and "\n" not in first:
+        return first, parts[1:]
+    return "", [part for part in parts if part]
 
 
 def only_paragraphs(text: str) -> str:

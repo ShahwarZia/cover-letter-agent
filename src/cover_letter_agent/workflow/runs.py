@@ -16,7 +16,7 @@ from langgraph.graph import START
 from langgraph.types import Command, StateSnapshot
 from langsmith import tracing_context
 
-from cover_letter_agent.claims.compare import Claim
+from cover_letter_agent.claims.check import Claim
 from cover_letter_agent.events import Report
 from cover_letter_agent.export.pdf import ExportError, WholeLetter, letter_pictures
 from cover_letter_agent.export.signature import PickSignature
@@ -62,8 +62,8 @@ class Letter:
     path: str  # of the exported file, empty before
     recipient: tuple[str, ...] = ()  # the company and its address, line by line
     subject: tuple[str, ...] = ()
-    # Both empty if you wrote the text, and in a run from before a model wrote it:
-    paragraphs: tuple[Paragraph, ...] = ()  # with the facts of each
+    # Both empty in a run from before a model wrote the letters:
+    paragraphs: tuple[Paragraph, ...] = ()  # of the text, with the facts of each
     gaps: tuple[str, ...] = ()  # what the ad asks for and no fact shows
     changed: tuple[str, ...] = ()  # "profile", "me": changed at the last decision
     decided: int = 0  # the version of your last decision, 0 before the first one

@@ -85,7 +85,7 @@ class LetterDetails(LetterSummary):
     # The BA sends only the place of work, so you have to check if the company is there.
     has_address_from_ad: bool
     text: str  # the letter below the heading
-    paragraphs: tuple[Paragraph, ...]  # empty if you wrote the text
+    paragraphs: tuple[Paragraph, ...]  # those below the salutation, with their facts
     facts: dict[str, NamedFact]  # those that the paragraphs name, by their ID
     gaps: tuple[str, ...]  # what the ad asks for and no fact shows
     problems: tuple[str, ...]

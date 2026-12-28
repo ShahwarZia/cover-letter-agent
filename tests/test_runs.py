@@ -22,14 +22,20 @@ from langsmith.utils import tracing_is_enabled
 from pdfs import PNG, count_pictures, pdf_text, squeezed
 from pydantic import ValidationError
 
-from cover_letter_agent.claims.compare import Claim
+from cover_letter_agent.claims.check import Claim
 from cover_letter_agent.events import Corrects, Event, NotCorrected, Report
 from cover_letter_agent.export.pdf import ExportError, WholeLetter, letter_pictures
 from cover_letter_agent.heading import new_subject
 from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.inputs.load import Inputs, load_sample
 from cover_letter_agent.inputs.me import Contact, Me, MeError, Place
-from cover_letter_agent.letter import letter_text, only_paragraphs
+from cover_letter_agent.letter import (
+    GREETING,
+    INVITATION,
+    as_in_letter,
+    letter_text,
+    only_paragraphs,
+)
 from cover_letter_agent.workflow.graph import build_graph
 from cover_letter_agent.workflow.runs import (
     ContactDetailsError,
@@ -77,6 +83,20 @@ FALSE_DRAFT = Draft(
     gaps=(),
 )
 PROBLEM = "paragraph 1: the number 2018 is not in any fact of Muster Web"
+
+
+def _in_letter(draft: Draft) -> tuple[Paragraph, ...]:
+    """Its paragraphs as a run has them: below the salutation, down to the greeting."""
+    texts = as_in_letter([paragraph.text for paragraph in draft.paragraphs])
+    written = (
+        Paragraph(facts=paragraph.facts, text=text)
+        for paragraph, text in zip(draft.paragraphs, texts, strict=True)
+    )
+    return (*written, *_no_facts(INVITATION, GREETING))
+
+
+def _no_facts(*texts: str) -> tuple[Paragraph, ...]:
+    return tuple(Paragraph(facts=(), text=text) for text in texts)
 
 
 class BrokenWriter:
@@ -226,7 +246,7 @@ async def test_a_run_saves_the_letter_with_its_facts_and_its_gaps(
     async with _open_runs(db, letters, BrokenWriter()) as runs:
         assert await runs.get(letter.run_id) == letter
     assert letter.text == letter_text([part.text for part in DRAFT.paragraphs])
-    assert letter.paragraphs == DRAFT.paragraphs
+    assert letter.paragraphs == _in_letter(DRAFT)
     assert letter.gaps == DRAFT.gaps
 
 
@@ -344,12 +364,12 @@ async def test_the_writer_corrects_a_letter_with_a_problem(
         letter = await runs.start(SAMPLE)
     assert (letter.status, letter.version, letter.problems) == ("waiting", 2, ())
     assert letter.text == letter_text([part.text for part in DRAFT.paragraphs])
-    assert (letter.paragraphs, letter.gaps) == (DRAFT.paragraphs, DRAFT.gaps)
+    assert (letter.paragraphs, letter.gaps) == (_in_letter(DRAFT), DRAFT.gaps)
 
     draft, correction = writer.requests
-    assert correction == replace(
-        draft, previous=with_facts(FALSE_DRAFT.paragraphs), problems=(PROBLEM,)
-    )
+    # Without the invitation and the greeting: the writer doesn't write them.
+    previous = with_facts(_in_letter(FALSE_DRAFT)[:2])
+    assert correction == replace(draft, previous=previous, problems=(PROBLEM,))
     assert events == [Corrects(version=1, problems=(PROBLEM,))]
 
 
@@ -389,7 +409,7 @@ async def test_if_the_writer_cannot_correct_a_letter_it_waits_with_its_problems(
     async with _open_runs(db, letters, writer, report=events.append) as runs:
         letter = await runs.start(SAMPLE)
         assert (letter.status, letter.version) == ("waiting", 1)
-        assert letter.paragraphs == FALSE_DRAFT.paragraphs
+        assert letter.paragraphs == _in_letter(FALSE_DRAFT)
         assert letter.problems == (PROBLEM,)
         claim = Claim(
             paragraph=1,
@@ -411,7 +431,7 @@ async def not_corrected(db: Path, letters: Path) -> Letter:
             await runs.start(SAMPLE)
         [failed] = await runs.pending()
     assert (failed.status, failed.failed_step) == ("failed", "fix")
-    assert (failed.version, failed.paragraphs) == (1, FALSE_DRAFT.paragraphs)
+    assert (failed.version, failed.paragraphs) == (1, _in_letter(FALSE_DRAFT))
     return failed
 
 
@@ -462,7 +482,7 @@ async def test_an_approval_never_exports_a_letter_that_i_have_not_reviewed(
         assert not letters.exists()
         shown = caught.value.letter
         assert shown == replace(stopped, status="waiting")
-        assert shown.paragraphs == FALSE_DRAFT.paragraphs
+        assert shown.paragraphs == _in_letter(FALSE_DRAFT)
         assert shown.problems == (PROBLEM,)
 
         exported = await runs.decide(first.run_id, APPROVE, version=version)
@@ -616,7 +636,8 @@ async def test_a_run_saved_by_older_code_shows_its_heading_before_an_export(
         assert old.subject == tuple(new_subject(SAMPLE.job))
         with pytest.raises(NotReviewedError) as caught:
             await runs.decide("old", APPROVE)
-        assert caught.value.letter == old
+        # The check has run now, so it has its paragraphs too.
+        assert caught.value.letter == replace(old, paragraphs=_no_facts("Alter Brief"))
         assert not letters.exists()
         assert (await runs.decide("old", APPROVE)).status == "exported"
 
@@ -631,7 +652,12 @@ async def test_a_retry_of_an_old_export_first_shows_the_heading_too(
         assert (failed.status, failed.failed_step) == ("failed", "export")
         with pytest.raises(NotReviewedError) as caught:
             await runs.retry("old")
-        assert caught.value.letter == replace(failed, status="waiting", failed_step="")
+        assert caught.value.letter == replace(
+            failed,
+            status="waiting",
+            failed_step="",
+            paragraphs=_no_facts("Alter Brief"),
+        )
         assert not letters.exists()
         assert (await runs.decide("old", APPROVE)).status == "exported"
 
@@ -652,7 +678,7 @@ async def test_a_run_saved_by_older_code_still_works(db: Path, letters: Path) ->
         await runs.decide("old", SEND_BACK, write=False)
         assert writer.requests == []
         sent_back = await runs.retry("old")
-        assert sent_back.paragraphs == DRAFT.paragraphs
+        assert sent_back.paragraphs == _in_letter(DRAFT)
         facts = await runs.facts(sent_back)
         assert facts["F1"] == NamedFact(SAMPLE.me.facts["F1"], None)  # it had no places
         exported = await runs.decide("old", APPROVE)
@@ -824,7 +850,7 @@ async def test_if_a_file_cannot_be_used_the_run_still_waits(
 async def test_an_edited_letter_waits_again_with_its_problems(
     db: Path, letters: Path
 ) -> None:
-    """It has no facts and no gaps any more, because the text is mine now."""
+    """My own text has no facts here. The gaps stay."""
     my_text = "Zeile\n" * 60
     async with _open_runs(db, letters, FakeWriter()) as runs:
         letter = await runs.start(SAMPLE)
@@ -839,10 +865,36 @@ async def test_an_edited_letter_waits_again_with_its_problems(
         path="",
         recipient=letter.recipient,
         subject=letter.subject,
-        paragraphs=(),
-        gaps=(),
+        paragraphs=_no_facts(my_text.strip()),
+        gaps=letter.gaps,
         decided=2,  # not 1: I wrote version 2 myself, so I know it
     )
+
+
+async def test_after_an_edit_each_paragraph_keeps_its_facts(
+    db: Path, letters: Path
+) -> None:
+    async with _open_runs(db, letters, AnsweringWriter(DRAFT)) as runs:
+        letter = await runs.start(SAMPLE)
+        text = letter.text.replace("baue ich", "baue ich gern")
+        edited = await runs.decide(letter.run_id, Decision(action="edit", text=text))
+    facts = [paragraph.facts for paragraph in edited.paragraphs]
+    assert facts == [("F1", "F2"), ("F4",), (), ()]
+    assert (edited.gaps, edited.problems) == (DRAFT.gaps, ())
+
+
+async def test_an_old_letter_that_i_bring_back_has_its_facts_again(
+    db: Path, letters: Path
+) -> None:
+    """The first one has no name and no number to search for."""
+    first = Paragraph(facts=("F2",), text="Mir ist wichtig, dass ein Programm hilft.")
+    old = Draft(paragraphs=(first,), gaps=())
+    async with _open_runs(db, letters, AnsweringWriter(old, DRAFT)) as runs:
+        letter = await runs.start(SAMPLE)
+        await runs.decide(letter.run_id, SEND_BACK)
+        edit = Decision(action="edit", text=letter.text)
+        back = await runs.decide(letter.run_id, edit)
+    assert back.paragraphs == letter.paragraphs
 
 
 async def test_an_edit_of_the_heading_keeps_the_text_and_its_facts(
@@ -1118,7 +1170,11 @@ async def test_after_a_failed_or_stopped_send_back_the_last_letter_can_be_edited
         edit = Decision(action="edit", text="Mein Text")
         edited = await runs.decide(sent_back.run_id, edit)
     assert edited == replace(
-        sent_back, version=2, text="Mein Text", paragraphs=(), gaps=(), decided=2
+        sent_back,
+        version=2,
+        text="Mein Text",
+        paragraphs=_no_facts("Mein Text"),
+        decided=2,
     )
 
 

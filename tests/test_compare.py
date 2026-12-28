@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from cover_letter_agent.claims.compare import Claim, false_claims
+from cover_letter_agent.claims.check import Claim, check_paragraphs
 from cover_letter_agent.inputs.load import Inputs, load_sample
 from cover_letter_agent.inputs.me import Me, Place
 from cover_letter_agent.writer.types import Paragraph
@@ -53,7 +53,10 @@ def _problems(*paragraphs: Paragraph, inputs: Inputs = INPUTS) -> list[str]:
 
 
 def _claims(*paragraphs: Paragraph, inputs: Inputs = INPUTS) -> list[Claim]:
-    return false_claims(paragraphs, inputs, today=date(2026, 12, 25))
+    """As the writer gave them: nobody has changed one."""
+    texts = [paragraph.text for paragraph in paragraphs]
+    _, claims = check_paragraphs(texts, paragraphs, inputs, today=date(2026, 12, 25))
+    return claims
 
 
 INTRO = _paragraph("F5", "Ich habe einen Bachelor.")

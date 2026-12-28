@@ -11,7 +11,7 @@ from jobsuche_client import JobsucheError
 
 from cover_letter_agent.api.app import create_app
 from cover_letter_agent.api.sources import demo_sources
-from cover_letter_agent.claims.compare import false_claims
+from cover_letter_agent.claims.check import check_paragraphs
 from cover_letter_agent.claims.technologies import shows
 from cover_letter_agent.demo.board import DemoBoard
 from cover_letter_agent.demo.files import ME_FILE, PROFILE_FILE
@@ -123,4 +123,6 @@ async def test_a_letter_about_her_job_stays_true() -> None:
     paragraph = Paragraph(facts=("F1",), text=text)
     inputs = await _inputs(HOSPITALS)
     for year in (2026, 2036):
-        assert false_claims([paragraph], inputs, date(year, 12, 31)) == []
+        day = date(year, 12, 31)
+        _, claims = check_paragraphs([text], [paragraph], inputs, day)
+        assert claims == []
