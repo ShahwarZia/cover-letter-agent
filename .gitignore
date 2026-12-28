@@ -22,6 +22,8 @@ data/
 # My signature belongs next to me.toml. Not signature.*, that would match signature.py.
 signature.png
 signature.jp*g
+# The drawn signature of the fictional person in the demo.
+!src/cover_letter_agent/demo/signature.png
 
 # Saved runs: they hold letters. SQLite also writes them to runs.db-wal, which
 # *.db would miss.

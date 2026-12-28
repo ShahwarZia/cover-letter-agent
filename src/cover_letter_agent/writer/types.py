@@ -1,7 +1,7 @@
 """What a writer gets (``LetterRequest``) and what it gives back (``Draft``)."""
 
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from job_match_agent.profile import Language
@@ -28,6 +28,9 @@ class LetterRequest:
     # What to change in them, never both:
     comment: str  # yours, from a send back
     problems: tuple[str, ...]  # what the check found, for a correction
+    # Sentences that you have typed and no fact shows, by ID: T1, T2, ... The new
+    # letter has to keep what they say.
+    typed: dict[str, str] = field(default_factory=dict)
 
 
 class Paragraph(BaseModel):
@@ -49,6 +52,16 @@ class Draft(BaseModel):
 
     paragraphs: tuple[Paragraph, ...] = Field(min_length=1)
     gaps: tuple[str, ...]  # what the ad asks for and no fact shows
+
+
+def with_typed(draft: Draft, typed: Mapping[str, str]) -> Draft:
+    """For the writers with fixed letters: your sentences end the last paragraph."""
+    if not typed:
+        return draft
+    *others, last = draft.paragraphs
+    text = " ".join([last.text, *typed.values()])
+    paragraph = Paragraph(facts=(*last.facts, *typed), text=text)
+    return draft.model_copy(update={"paragraphs": (*others, paragraph)})
 
 
 class WriterError(Exception):

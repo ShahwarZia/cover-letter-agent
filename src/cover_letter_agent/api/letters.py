@@ -22,14 +22,14 @@ class NewLetter(BaseModel):
     ref: Ref  # the BA's reference number, as the job list has it
 
 
-class VersionedDecision(Decision):
-    """What you decide, and the version that the page has shown you.
+class SeenDecision(Decision):
+    """What you decide, and the ``etag`` of the letter that the page has shown you.
 
     ``text`` is the new letter for an ``edit``, and your comment for a ``send_back``. In
     an ``edit``, all that you leave out stays as it is.
     """
 
-    version: int
+    etag: str
 
 
 # create_app() puts it into app.state.
@@ -92,17 +92,15 @@ async def get_letter(run_id: str, desk: MyDesk) -> LetterDetails:
     "/{run_id}/decision",
     responses={404: {"model": Problem}, 409: {"model": Problem}},
 )
-async def decide(
-    run_id: str, decision: VersionedDecision, desk: MyDesk
-) -> LetterDetails:
+async def decide(run_id: str, decision: SeenDecision, desk: MyDesk) -> LetterDetails:
     """Approves, edits or sends back a letter.
 
     Also a failed or stopped one, if it has a text. After a send back, the new letter is
     written in the background. If the export fails, the answer is no error, but the
     letter with the state ``failed``.
     """
-    plain = Decision(**decision.model_dump(exclude={"version"}))
-    return await desk.decide(run_id, plain, decision.version)
+    plain = Decision(**decision.model_dump(exclude={"etag"}))
+    return await desk.decide(run_id, plain, decision.etag)
 
 
 @router.post(
@@ -142,10 +140,11 @@ async def get_file(run_id: str, desk: MyDesk) -> FileResponse:
     },
 )
 async def get_page(run_id: str, number: int, desk: MyDesk) -> Response:
-    """A page of the finished letter as a picture, to look at before you approve it.
+    """A page of the finished letter as a picture.
 
-    It has your contact details as they are now, but never your signature: its space
-    stays empty. After the export there are no pictures any more, only the PDF.
+    Before the approval it has your contact details as they are now, but never your
+    signature: its space stays empty. After the export it is the page of the PDF, so it
+    shows exactly what you send, also your signature.
     """
     picture = await desk.page(run_id, number)
     # no-store: the browser must not keep a picture with your contact details.

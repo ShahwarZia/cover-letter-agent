@@ -50,15 +50,15 @@ def test_what_i_see_while_i_wait_for_a_letter(event: Event, text: str) -> None:
         (
             (WITH_FACTS, WITHOUT_FACTS),
             ("NestJS", "React"),
-            "facts: paragraph 1: F13, F15 | paragraph 2: none\n"
-            "not in your facts: NestJS, React\n",
+            "facts: paragraph 1: F13, F15\nnot in your facts: NestJS, React\n",
         ),
+        ((WITHOUT_FACTS,), (), "facts: none\nnot in your facts: nothing\n"),
         (
             (WITH_FACTS,),
             (),
             "facts: paragraph 1: F13, F15\nnot in your facts: nothing\n",
         ),
-        ((), (), ""),  # the text is mine, or the run is an old one
+        ((), (), ""),  # the run is an old one
     ],
 )
 def test_a_review_shows_the_facts_and_the_gaps(

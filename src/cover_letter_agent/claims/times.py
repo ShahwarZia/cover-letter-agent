@@ -19,14 +19,30 @@ _LENGTH = re.compile(
     r"(?:(?P<year>Jahr(?:e|en|es|s)?|jährig\w*)|[Mm]onat(?:e|en|s|ig\w*)?)\b"
 )
 
-# These two are for normalized text, so for small letters.
+MONTH_NAME = (
+    r"(?:(?:Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November"
+    r"|Dezember)(?!\w)|(?:Jan|Feb|Mär|Apr|Aug|Sept?|Okt|Nov|Dez)\.)"
+)
+# The day in "ab dem 1. April 2027"
+_DAY = re.compile(rf"\b\d\d?\. ?(?={MONTH_NAME})")
+
+# All below is for normalized text, so for small letters and "ss" instead of "ß".
 _MONTHS = "jan feb mär apr mai jun jul aug sep okt nov dez".split()
 # "oktober 2021", "okt. 2021", "10/2021", "2021"
-_DATE = re.compile(
-    rf"(?<!\w)(?:({'|'.join(_MONTHS)})[a-z]*\.? |(\d\d?)[./])?((?:19|20)\d\d)(?!\w)"
+_DATE_PARTS = rf"(?:({'|'.join(_MONTHS)})[a-z]*\.? |(\d\d?)[./])?((?:19|20)\d\d)(?!\w)"
+_DATE = re.compile(rf"(?<!\w){_DATE_PARTS}")
+# What can stand in front of the date: "bis zum 30. Juni 2024", "bis Ende 2024"
+_BEFORE_A_DATE = (
+    r"(?:(?:zum|zur|dem|den|das|des|der|ende|anfang|mitte|einschliesslich|einschl\."
+    r"|inklusive|inkl\.|frühjahr|frühling|sommer|herbst|winter|jahr|jahres"
+    r"|jahresende|voraussichtlich) )*"
+    r"(?:\d\d?\. ?(?=\d\d?\.|[a-z]))?"  # the day
 )
-# "von 2022 bis heute" and "seit 2022", but not "seit 2022 bis 2025"
-_UNTIL_TODAY = re.compile(r"\bbis (?:heute|jetzt)\b|\bseit\b(?!.*\bbis (?!zu\b))")
+_SINCE = re.compile(r"\bseit\b")
+_SINCE_DATE = re.compile(rf"\bseit {_BEFORE_A_DATE}{_DATE_PARTS}")
+# Only with a date: "bis auf eine Sekunde" is no end of a job.
+_END_DATE = re.compile(rf"\bbis {_BEFORE_A_DATE}{_DATE_PARTS}")
+_UNTIL_TODAY = re.compile(r"\bbis (?:heute|jetzt)\b")
 
 
 def lengths(text: str) -> dict[str, Length]:
@@ -49,15 +65,63 @@ def lengths_shown(
     return shown
 
 
-def numbers(text: str) -> list[str]:
-    """Without the lengths of time. 1.000 and 1000 are the same number."""
-    rest = _LENGTH.sub(" ", text)
-    rest = re.sub(r"(?<=\d)\.(?=\d{3}(?!\d))", "", rest)
-    return re.findall(r"(?<!\w)\d+(?:,\d+)?(?!\w)", rest)
+def month_dates(text: str) -> set[tuple[int, int]]:
+    """Year and month of each date that names a month: "Juni 2027", "06/2027"."""
+    dates = (_when(*parts) for parts in _DATE.findall(normalize(text)))
+    return {(year, month) for year, month in dates if month}
+
+
+def has_period(fact: str, today: date) -> bool:
+    """It says from when to when."""
+    return len(_months(fact, today)) > 0
+
+
+def has_end(fact: str, today: date) -> bool:
+    """It says when it ended, and that was before today."""
+    plain = normalize(fact)
+    ends = [_when(*match.groups()) for match in _END_DATE.finditer(plain)]
+    if not ends or _until_today(plain):
+        return False
+    return max(ends) < (today.year, today.month)  # without a month it is 0
+
+
+def numbers(text: str) -> dict[str, str]:
+    """By their words in the text: "1.000" is the number 1000.
+
+    Without the lengths of time, and without the day of a date.
+    """
+    rest = _DAY.sub(" ", _LENGTH.sub(" ", text))
+    found = re.findall(r"(?<!\w)\d+(?:\.\d{3}(?!\d))*(?:,\d+)?(?!\w)", rest)
+    return {words: words.replace(".", "") for words in found}
 
 
 def _count(word: str) -> int:
     return int(word) if word.isdigit() else _COUNTS[word]
+
+
+def _when(name: str, number: str, year: str) -> tuple[int, int]:
+    """The year and the month of a date. The month is 0 if the date has none."""
+    return int(year), _MONTHS.index(name) + 1 if name else int(number or 0)
+
+
+def _until_today(plain: str) -> bool:
+    """ "seit 2022" counts until today, but not if the text names a later end.
+
+    "von 2021 bis 2025, seit 2024 in Vollzeit" has ended. In "bis 2021, seit 2021 fest
+    angestellt" the second job still runs.
+    """
+    if _UNTIL_TODAY.search(plain):
+        return True
+    if not _SINCE.search(plain):
+        return False
+    ends = [_when(*match.groups()) for match in _END_DATE.finditer(plain)]
+    if not ends:
+        return True
+    starts = [_when(*match.groups()) for match in _SINCE_DATE.finditer(plain)]
+    if not starts:
+        return False  # "seit dem Studium, bis 2024": nothing to compare the end with
+    (end_year, end_month), (year, month) = max(ends), max(starts)
+    return end_year < year or (end_year == year and not 0 < month < end_month)
 
 
 def _months(fact: str, today: date) -> range:
@@ -66,11 +130,8 @@ def _months(fact: str, today: date) -> range:
     If a date has no month, only the years count: 2022 to 2025 is 3 years.
     """
     plain = normalize(fact)
-    dates = [
-        (int(year), _MONTHS.index(name) + 1 if name else int(number or 0))
-        for name, number, year in _DATE.findall(plain)
-    ]
-    if _UNTIL_TODAY.search(plain):
+    dates = [_when(*parts) for parts in _DATE.findall(plain)]
+    if _until_today(plain):
         dates.append((today.year, today.month))
     if len(dates) < 2:
         return range(0)

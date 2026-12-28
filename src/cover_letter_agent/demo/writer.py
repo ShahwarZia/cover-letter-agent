@@ -3,7 +3,12 @@
 from asyncio import sleep
 
 from cover_letter_agent.demo.letters import RecordedLetters
-from cover_letter_agent.writer.types import Draft, LetterRequest, WriterError
+from cover_letter_agent.writer.types import (
+    Draft,
+    LetterRequest,
+    WriterError,
+    with_typed,
+)
 
 # Seconds before each letter. The web app asks every two seconds how a letter is doing,
 # so you can see each step on the page.
@@ -17,6 +22,9 @@ class RecordedWriter:
     async def write(self, request: LetterRequest) -> Draft:
         """Whatever the comment says, the answer is the shorter letter."""
         await sleep(PAUSE)
+        return with_typed(self._recorded(request), request.typed)
+
+    def _recorded(self, request: LetterRequest) -> Draft:
         if request.comment:
             return self._letters.shorter
         if not request.problems:

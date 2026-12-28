@@ -1,11 +1,13 @@
 """The demo, asked over HTTP as the web app does it."""
 
 import time
+from io import BytesIO
 from pathlib import Path
 
 import pytest
 from ba import local_client
 from fastapi.testclient import TestClient
+from pypdf import PdfReader
 
 from cover_letter_agent.api.app import create_app
 from cover_letter_agent.api.sources import demo_sources
@@ -26,13 +28,13 @@ def no_pause(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("cover_letter_agent.demo.writer.PAUSE", 0.0)
 
 
-def _in_review(api: TestClient, run_id: str) -> tuple[int, str]:
-    """Waits until the letter is ready. Returns its version and its text."""
+def _in_review(api: TestClient, run_id: str) -> tuple[str, str]:
+    """Waits until the letter is ready. Returns its etag and its text."""
     for _ in range(500):
         letter = api.get(f"/letters/{run_id}").json()
         if letter["state"]["kind"] == "review":
             assert (letter["problems"], letter["pages"]) == ([], 1)
-            return letter["version"], letter["text"]
+            return letter["etag"], letter["text"]
         time.sleep(0.01)
     raise AssertionError(f"the letter is still {letter['state']}")
 
@@ -40,14 +42,14 @@ def _in_review(api: TestClient, run_id: str) -> tuple[int, str]:
 def _from_the_click_to_the_pdf(api: TestClient, ref: str) -> tuple[str, str]:
     """Sends the letter back once, then approves it. Returns the text of both."""
     run_id = api.post("/letters", json={"ref": ref}).json()["run_id"]
-    version, first = _in_review(api, run_id)
+    etag, first = _in_review(api, run_id)
 
     decision = f"/letters/{run_id}/decision"
     comment = {"action": "send_back", "text": "Bitte kürzer."}
-    api.post(decision, json={"version": version, **comment})
-    version, shorter = _in_review(api, run_id)
+    api.post(decision, json={"etag": etag, **comment})
+    etag, shorter = _in_review(api, run_id)
 
-    done = api.post(decision, json={"version": version, "action": "approve"})
+    done = api.post(decision, json={"etag": etag, "action": "approve"})
     assert done.json()["state"] == {"kind": "exported"}
     assert api.get(f"/letters/{run_id}/file").content.startswith(b"%PDF")
     return first, shorter
@@ -59,6 +61,15 @@ def test_the_recorded_letters_have_no_problem(ref: str) -> None:
     with local_client(create_app(demo_sources())) as api:
         first, shorter = _from_the_click_to_the_pdf(api, ref)
     assert len(shorter) < len(first)
+
+
+@pytest.mark.usefixtures("demo_letters")
+def test_an_approved_letter_of_the_demo_has_her_signature() -> None:
+    with local_client(create_app(demo_sources())) as api:
+        _from_the_click_to_the_pdf(api, REFS[0])
+        [letter] = api.get("/letters").json()
+        file = api.get(f"/letters/{letter['run_id']}/file").content
+    assert len(PdfReader(BytesIO(file)).pages[0].images) == 1
 
 
 @pytest.mark.usefixtures("demo_letters")

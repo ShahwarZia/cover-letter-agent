@@ -1,11 +1,13 @@
 """Saved runs: create, start, show, decide on, retry or discard one, and list them."""
 
 import asyncio
+import json
 from collections.abc import AsyncGenerator, Callable, Iterable, Sequence
 from contextlib import asynccontextmanager, suppress
 from contextvars import ContextVar
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal, cast
 from uuid import uuid4
@@ -16,6 +18,7 @@ from langgraph.graph import START
 from langgraph.types import Command, StateSnapshot
 from langsmith import tracing_context
 
+from cover_letter_agent.claims.check import Claim
 from cover_letter_agent.events import Report
 from cover_letter_agent.export.pdf import ExportError, WholeLetter, letter_pictures
 from cover_letter_agent.export.signature import PickSignature
@@ -61,12 +64,27 @@ class Letter:
     path: str  # of the exported file, empty before
     recipient: tuple[str, ...] = ()  # the company and its address, line by line
     subject: tuple[str, ...] = ()
-    # Both empty if you wrote the text, and in a run from before a model wrote it:
-    paragraphs: tuple[Paragraph, ...] = ()  # with the facts of each
+    # Both empty in a run from before a model wrote the letters:
+    paragraphs: tuple[Paragraph, ...] = ()  # of the text, with the facts of each
     gaps: tuple[str, ...] = ()  # what the ad asks for and no fact shows
     changed: tuple[str, ...] = ()  # "profile", "me": changed at the last decision
     decided: int = 0  # the version of your last decision, 0 before the first one
     failed_step: str = ""  # "draft", "check", "fix" or "export", only if it failed
+    claims: tuple[Claim, ...] = ()  # the problems of the paragraphs, with their words
+    typed: tuple[tuple[str, str], ...] = ()  # your typed facts: ID and sentence
+    left_out: tuple[str, ...] = ()  # your sentences that the writer has left out
+    # When it was saved last. Not compared: two letters that say the same are equal.
+    changed_at: datetime | None = field(default=None, compare=False)
+
+    @property
+    def etag(self) -> str:
+        """A fingerprint of all that you approve. Another letter has another one.
+
+        The version doesn't say which letter it is: if two windows write at the same
+        time, both can save the same number.
+        """
+        seen = json.dumps([self.recipient, self.subject, self.text])
+        return sha256(seen.encode()).hexdigest()[:16]
 
     @property
     def takes_decision(self) -> bool:
@@ -95,11 +113,20 @@ class Letter:
 
 
 @dataclass(frozen=True)
+class TypedPlace:
+    """The place of a typed fact: you have typed it into this letter."""
+
+    kind: Literal["typed"] = "typed"
+    employer: str = ""  # always empty, so that each place has the same fields
+
+
+@dataclass(frozen=True)
 class NamedFact:
-    """A fact that a paragraph names, so that you can compare the two in a review."""
+    """A fact, so that you can compare it with your paragraph in a review."""
 
     text: str
-    place: Place | None  # None: your languages, or a run from before facts had one
+    # None: your languages, or a run from before facts had one
+    place: Place | TypedPlace | None
 
 
 class UnknownRunError(Exception):
@@ -119,12 +146,10 @@ class NoDecisionError(Exception):
 
 
 class OutdatedError(Exception):
-    """The decision is about an older version, so you haven't seen the last one."""
+    """The decision is about another letter, so you haven't seen the last one."""
 
-    def __init__(self, seen: int, letter: Letter) -> None:
-        super().__init__(
-            f"version {seen} is not the last one, version {letter.version} is"
-        )
+    def __init__(self) -> None:
+        super().__init__("the letter has changed since you have seen it")
 
 
 class NotReviewedError(Exception):
@@ -258,37 +283,57 @@ class LetterRuns:
             changed=tuple(state["changed"]),
             decided=state["decided"],
             failed_step=failed_steps[0] if status == "failed" else "",
+            claims=tuple(map(Claim.model_validate, state["claims"])),
+            typed=tuple(state["typed"].items()),
+            left_out=tuple(state["typed"][fact_id] for fact_id in state["left_out"]),
+            # LangGraph saves this time with each state.
+            changed_at=datetime.fromisoformat(cast(str, snapshot.created_at)),
         )
 
-    async def facts(self, letter: Letter) -> dict[str, NamedFact]:
-        """The facts that the paragraphs of ``letter`` name, by their ID.
+    async def contact(self, letter: Letter) -> Contact | None:
+        """Your contact details as the run has them. None if it has no inputs.
 
-        From the run's own copy, because the check has compared the letter with these.
-        Your ``me.toml`` can hold others by now. An ID that no fact has is missing here,
-        and the check has reported it.
+        Raises ``UnknownRunError``.
+        """
+        if letter.job is None:
+            return None
+        return (await self._saved_inputs(letter.run_id)).me.contact
+
+    async def facts(self, letter: Letter) -> dict[str, NamedFact]:
+        """All your facts by their ID, because a problem can name any of them.
+
+        And the typed facts that the paragraphs name. From the run's own copy, because
+        the check has compared the letter with these. Your ``me.toml`` can hold others
+        by now.
 
         Not in ``get()``: that one also makes the list. It must not need your profile
         and your facts, or one run that newer code can't read would hide all others.
 
         Raises ``UnknownRunError``.
         """
-        if not letter.paragraphs:
+        if not letter.text:
             return {}
         inputs = await self._saved_inputs(letter.run_id)
         texts = all_facts(inputs.me.facts, inputs.profile.languages)
-        named = {fact_id for part in letter.paragraphs for fact_id in part.facts}
-        return {
+        facts = {
             fact_id: NamedFact(text, inputs.me.places.get(fact_id))
             for fact_id, text in texts.items()
+        }
+        # Not those that you have deleted or changed since.
+        named = {fact_id for part in letter.paragraphs for fact_id in part.facts}
+        typed = {
+            fact_id: NamedFact(text, TypedPlace())
+            for fact_id, text in letter.typed
             if fact_id in named
         }
+        return facts | typed
 
     async def pages(self, letter: Letter, *, fresh: bool) -> list[bytes]:
         """What an approval would export now, as one picture (SVG) for each page.
 
         Without your signature: only its space is there. There are no pictures before
-        the first text, and none after the export. They would have today's date then,
-        and there is the PDF.
+        the first text. After the export they only tell how many pages there are: they
+        have today's date, so show the PDF then.
 
         With ``fresh`` your files are loaded again, as an approval does it. Otherwise
         the contact details are the ones in the run, so a mistake in ``me.toml`` or in
@@ -297,7 +342,7 @@ class LetterRuns:
         Raises ``UnknownRunError``, ``ExportError`` if the signature can't be used, and
         with ``fresh`` the errors of ``refresh``.
         """
-        if not letter.takes_decision:
+        if not letter.text:
             return []
         inputs = await self._saved_inputs(letter.run_id)
         if fresh:
@@ -317,7 +362,7 @@ class LetterRuns:
         run_id: str,
         decision: Decision,
         *,
-        version: int | None = None,
+        etag: str | None = None,
         write: bool = True,
     ) -> Letter:
         """Raises ``UnknownRunError``, ``NoDecisionError`` or ``StepError``.
@@ -326,8 +371,8 @@ class LetterRuns:
         starts an unknown run from the top and ignores the answer to a finished
         one.
 
-        ``version`` is the one that you have seen, if the caller knows it. If it isn't
-        the last one any more, this raises ``OutdatedError``.
+        ``etag`` is the one of the letter that you have seen, if the caller knows it.
+        If the letter is another one by now, this raises ``OutdatedError``.
 
         With ``write=False``, a send back only saves your comment, and ``retry`` writes
         the new letter. The other two decisions never write one.
@@ -344,8 +389,8 @@ class LetterRuns:
         letter = await self.get(run_id)
         if not letter.takes_decision:
             raise NoDecisionError(letter)
-        if version is not None and version != letter.version:
-            raise OutdatedError(version, letter)
+        if etag is not None and etag != letter.etag:
+            raise OutdatedError
         snapshot = await self._last_save(run_id)
         state = cast(LetterState, snapshot.values)
         saved = Inputs.model_validate(state["inputs"])
@@ -362,7 +407,7 @@ class LetterRuns:
         if letter.status != "waiting" or unseen_heading:
             letter = await self._back_to_review(run_id, state)
             unseen_letter = letter.version > letter.decided
-            # Also if you name its version. The run may have stopped before the check,
+            # Also if you name its etag. The run may have stopped before the check,
             # and then nothing has shown you the problems of this letter.
             if decision.action == "approve" and (unseen_letter or unseen_heading):
                 raise NotReviewedError(letter)
@@ -420,14 +465,8 @@ class LetterRuns:
 
     async def all(self) -> list[Letter]:
         """Every run, also the exported ones, the last changed first."""
-        # Read all IDs before the first get(): alist() holds the saver's lock
-        # until it is done. It yields every save of a run, the newest first.
-        saved_ids = [
-            saved.config["configurable"]["thread_id"]
-            async for saved in self._saver.alist(None)
-        ]
         letters = []
-        for run_id in dict.fromkeys(saved_ids):
+        for run_id in await self._run_ids():
             # Unknown: another window has deleted this run since we read its ID.
             with suppress(UnknownRunError):
                 letters.append(await self.get(run_id))
@@ -436,6 +475,20 @@ class LetterRuns:
     async def pending(self) -> list[Letter]:
         """The runs that are not exported yet, the last changed first."""
         return [letter for letter in await self.all() if letter.status != "exported"]
+
+    async def _run_ids(self) -> list[str]:
+        """The IDs of all runs, the last changed first.
+
+        With SQL, because ``alist()`` reads every save of every run, and each change of
+        a letter adds a few. An ID of a save starts with its time, so they sort by it.
+        """
+        await self._saver.setup()  # a new file has no tables yet
+        query = (
+            "SELECT thread_id FROM checkpoints "
+            "GROUP BY thread_id ORDER BY MAX(checkpoint_id) DESC"
+        )
+        async with self._saver.lock, self._saver.conn.execute(query) as cursor:
+            return [run_id for (run_id,) in await cursor.fetchall()]
 
     async def _last_save(self, run_id: str) -> StateSnapshot:
         """Raises ``UnknownRunError``. LangGraph only returns an empty snapshot then."""

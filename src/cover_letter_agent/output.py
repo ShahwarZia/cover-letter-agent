@@ -71,6 +71,7 @@ def format_status(letter: Letter) -> str:
             )
         if letter.paragraphs:
             lines += _facts_and_gaps(letter)
+        lines += [f"left out by the writer: {text}" for text in letter.left_out]
         problems = [f"problem: {problem}" for problem in letter.problems]
         lines += problems or ["problems: none"]
     if letter.status != "exported":
@@ -79,12 +80,15 @@ def format_status(letter: Letter) -> str:
 
 
 def _facts_and_gaps(letter: Letter) -> list[str]:
+    # Not the paragraphs without a fact, like the greeting. The numbers stay, because
+    # the problems name them.
     facts = " | ".join(
-        f"paragraph {number}: {', '.join(paragraph.facts) or 'none'}"
+        f"paragraph {number}: {', '.join(paragraph.facts)}"
         for number, paragraph in enumerate(letter.paragraphs, start=1)
+        if paragraph.facts
     )
     gaps = ", ".join(letter.gaps) or "nothing"
-    return [f"facts: {facts}", f"not in your facts: {gaps}"]
+    return [f"facts: {facts or 'none'}", f"not in your facts: {gaps}"]
 
 
 def _what_failed(letter: Letter) -> str:

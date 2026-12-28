@@ -14,9 +14,10 @@ class LetterState(TypedDict, total=False):
 
     ``total=False`` lets a step return only the fields it changes.
 
-    A run saved by older code has no ``paragraphs``, ``gaps``, ``fixes`` and
-    ``decided``. So a step has to read these four with ``state.get()``. It has no
-    ``recipient`` and ``subject`` either, but the step ``check`` adds them.
+    A run saved by older code has no ``written``, ``known``, ``typed``, ``asked``,
+    ``left_out``, ``paragraphs``, ``gaps``, ``fixes`` and ``decided``. So a step has to
+    read these nine with ``state.get()``. It has no ``recipient`` and ``subject``
+    either, but the step ``check`` adds them.
     """
 
     run_id: str
@@ -29,11 +30,19 @@ class LetterState(TypedDict, total=False):
     recipient: list[str]  # the company and its address, can be empty
     subject: list[str]
     text: str  # the letter below the heading
-    # From the writer. Both empty once you have changed the text, because it's yours:
-    paragraphs: list[dict[str, object]]  # each with its facts
+    written: list[dict[str, object]]  # the writer's last paragraphs, with their facts
+    known: list[dict[str, object]]  # the same from the letters before a send back
+    # Your sentences that no fact shows, by ID: T1, T2, ... Also those that are gone,
+    # so an undo brings everything back.
+    typed: dict[str, str]
+    asked: list[str]  # the typed facts that the writer got at the last send back
+    left_out: list[str]  # those of them that its letter doesn't have
+    paragraphs: list[dict[str, object]]  # those of the text as it is now
     gaps: list[str]  # what the ad asks for and no fact shows
     comment: str  # from the last send back
     problems: list[str]
+    # Those of the problems that are about a paragraph, with the words that are wrong.
+    claims: list[dict[str, object]]
     action: str  # of the last decision
     path: str  # of the exported file
 
@@ -53,10 +62,16 @@ def new_state(run_id: str, inputs: Inputs | None = None) -> LetterState:
         "recipient": [],
         "subject": [],
         "text": "",
+        "written": [],
+        "known": [],
+        "typed": {},
+        "asked": [],
+        "left_out": [],
         "paragraphs": [],
         "gaps": [],
         "comment": "",
         "problems": [],
+        "claims": [],
         "action": "",
         "path": "",
     }

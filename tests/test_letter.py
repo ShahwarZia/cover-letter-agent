@@ -1,6 +1,6 @@
 import pytest
 
-from cover_letter_agent.letter import letter_text, only_paragraphs
+from cover_letter_agent.letter import letter_text, only_paragraphs, split_parts
 
 LETTER = """\
 Sehr geehrte Damen und Herren,
@@ -40,11 +40,30 @@ def test_the_paragraphs_of_a_letter() -> None:
     )
 
 
-def test_what_i_wrote_myself_stays() -> None:
-    mine = "Sehr geehrte Frau Muster,\n \nich baue Webanwendungen.\n\nViele Grüße"
-    assert only_paragraphs(mine) == (
-        "Sehr geehrte Frau Muster,\n\nich baue Webanwendungen.\n\nViele Grüße"
+MINE = (
+    "Sehr geehrte Frau Muster,\n \nich baue Webanwendungen.\n\n"
+    "Ich freue mich auf Ihre Antwort.\n\nViele Grüße"
+)
+
+
+def test_what_i_wrote_around_the_paragraphs_stays_in_the_next_letter() -> None:
+    parts = split_parts(MINE)
+    assert only_paragraphs(MINE) == "ich baue Webanwendungen."
+    assert letter_text(["Ich baue Apps."], parts) == (
+        "Sehr geehrte Frau Muster,\n\nich baue Apps.\n\n"
+        "Ich freue mich auf Ihre Antwort.\n\nViele Grüße"
     )
+
+
+def test_after_a_salutation_with_an_exclamation_mark_comes_a_capital() -> None:
+    parts = split_parts("Hallo Frau Muster!\n\nIch baue.\n\nViele Grüße")
+    text = letter_text(["ich baue Apps."], parts)
+    assert text.startswith("Hallo Frau Muster!\n\nIch baue Apps.")
+
+
+def test_a_letter_without_these_lines_gets_them() -> None:
+    parts = split_parts("Ich baue Webanwendungen und Apps mit viel Freude.")
+    assert letter_text(["Ich baue Apps."], parts) == letter_text(["Ich baue Apps."])
 
 
 def test_before_the_first_draft_there_is_no_paragraph() -> None:

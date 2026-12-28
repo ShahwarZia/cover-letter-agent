@@ -1,12 +1,12 @@
 """The steps of a run. ``graph.py`` puts them in order."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import date
 from pathlib import Path
 
 from langgraph.types import interrupt
 
-from cover_letter_agent.claims.compare import false_claims
+from cover_letter_agent.claims.check import Claim, check_paragraphs, real_gaps
 from cover_letter_agent.events import Corrects, NotCorrected, Report
 from cover_letter_agent.export.pdf import (
     ExportError,
@@ -17,7 +17,13 @@ from cover_letter_agent.export.pdf import (
 from cover_letter_agent.export.signature import PickSignature
 from cover_letter_agent.inputs.load import Inputs
 from cover_letter_agent.inputs.me import Contact
-from cover_letter_agent.letter import letter_text, only_paragraphs
+from cover_letter_agent.letter import (
+    as_in_letter,
+    letter_text,
+    only_paragraphs,
+    split_letter,
+    split_parts,
+)
 from cover_letter_agent.workflow.checks import find_problems
 from cover_letter_agent.workflow.state import Answer, LetterState, new_heading
 from cover_letter_agent.writer.prompt import with_facts
@@ -48,15 +54,20 @@ class LetterSteps:
 
     async def draft(self, state: LetterState) -> LetterState:
         """A new letter. After a send back the writer also gets the last one."""
+        asked = _typed_in_the_letter(state)
         written = await self._write(
             state,
             previous=only_paragraphs(state["text"]),
             comment=state["comment"],
+            asked=asked,
         )
-        return written | {"fixes": 0}
+        # An edit can bring back a paragraph of this letter. Its facts come back then.
+        # Not after a correction: what it has taken out is no old mistake of the writer.
+        known = [*state.get("known", []), *_dumped(_written(state))]
+        return written | {"fixes": 0, "known": known, "asked": asked}
 
     async def check(self, state: LetterState) -> LetterState:
-        """Your own text has no paragraphs, so only its length counts.
+        """The same for the text of the writer and for yours.
 
         A run saved by older code has no heading, and gets it here: this step runs
         before each review, so a run without a heading has never shown it to you.
@@ -67,11 +78,23 @@ class LetterSteps:
         inputs = Inputs.model_validate(state["inputs"])
         heading: LetterState = {} if "subject" in state else new_heading(inputs.job)
         letter = _whole_letter(state | heading, inputs.me.contact)
+        written = _written(state)
+        known = [Paragraph.model_validate(part) for part in state.get("known", [])]
+        _, texts = split_letter(state["text"])
+        paragraphs, claims, typed = check_paragraphs(
+            texts, [*written, *known], inputs, date.today(), state.get("typed")
+        )
+        # Two claims can have the same sentence, for "1.000" and for "1000".
+        sentences = dict.fromkeys(map(str, claims))
         return heading | {
-            "problems": [
-                *find_problems(letter),
-                *false_claims(_paragraphs(state), inputs, date.today()),
-            ]
+            # Saved here for a run of older code, before "paragraphs" changes.
+            "written": _dumped(written),
+            "typed": typed,
+            "left_out": _left_out(state, paragraphs),
+            "paragraphs": _dumped(paragraphs),
+            "problems": [*find_problems(letter), *sentences],
+            "claims": [claim.model_dump(mode="json") for claim in claims],
+            "gaps": real_gaps(state.get("gaps", []), inputs, date.today()),
         }
 
     async def fix(self, state: LetterState) -> LetterState:
@@ -81,13 +104,15 @@ class LetterSteps:
         run would be worse, because there is a letter to decide on.
         """
         version = state["version"]
-        self._report(Corrects(version, tuple(state["problems"])))
+        problems = _for_the_writer(state)
+        self._report(Corrects(version, tuple(problems)))
         written: LetterState = {}
         try:
             written = await self._write(
                 state,
-                previous=with_facts(_paragraphs(state)),
-                problems=state["problems"],
+                previous=with_facts(_written(state)),
+                problems=problems,
+                asked=state.get("asked", []),
             )
         except WriterError as exc:
             self._report(NotCorrected(version, str(exc)))
@@ -118,10 +143,7 @@ class LetterSteps:
             if answer.text.strip():
                 # The whole text is in your file, so you know this version.
                 update["decided"] = update["version"]
-                if answer.text != state["text"]:
-                    update["text"] = answer.text
-                    update["paragraphs"] = []
-                    update["gaps"] = []
+                update["text"] = answer.text
         elif answer.action == "send_back":
             update["comment"] = answer.text
         return update
@@ -153,9 +175,15 @@ class LetterSteps:
         previous: str,
         comment: str = "",
         problems: Sequence[str] = (),
+        asked: Sequence[str],
     ) -> LetterState:
-        """Picks the writer and what it gets. The contact details stay here."""
+        """Picks the writer and what it gets. The contact details stay here.
+
+        ``asked`` are the typed facts that the new letter has to keep.
+        """
         inputs = Inputs.model_validate(state["inputs"])
+        typed = state.get("typed", {})
+        around = split_parts(state["text"])
         request = LetterRequest(
             job=inputs.job,
             languages=inputs.profile.languages,
@@ -164,13 +192,31 @@ class LetterSteps:
             previous=previous,
             comment=comment,
             problems=tuple(problems),
+            typed={fact_id: typed[fact_id] for fact_id in asked},
         )
         draft = await self._pick_writer(inputs.job).write(request)
-        saved = draft.model_dump(mode="json")
+        texts = [paragraph.text for paragraph in draft.paragraphs]
+        written = [
+            Paragraph(facts=paragraph.facts, text=text)
+            for paragraph, text in zip(
+                draft.paragraphs, as_in_letter(texts, around.salutation), strict=True
+            )
+        ]
+        text = letter_text(texts, around)
+        after = split_parts(text)
+        closing = [
+            Paragraph(facts=(), text=line)
+            for line in (after.invitation, after.greeting)
+            if line
+        ]
         return {
-            "text": letter_text([paragraph.text for paragraph in draft.paragraphs]),
-            "paragraphs": saved["paragraphs"],
-            "gaps": saved["gaps"],
+            "text": text,
+            "written": _dumped(written),
+            "paragraphs": _dumped([*written, *closing]),
+            # Those of the last letter. The check writes them for this one.
+            "problems": [],
+            "claims": [],
+            "gaps": list(draft.gaps),
             "version": state["version"] + 1,
         }
 
@@ -185,8 +231,56 @@ def _changed(old: Inputs, new: Inputs) -> list[str]:
     return changed
 
 
-def _paragraphs(state: LetterState) -> list[Paragraph]:
-    return [Paragraph.model_validate(saved) for saved in state.get("paragraphs", [])]
+def _typed_in_the_letter(state: LetterState) -> list[str]:
+    """The typed facts that stand in the paragraphs that a writer writes again.
+
+    Not those that you have deleted, or they would come back. And not those in your
+    invitation or greeting, because these stay as they are.
+    """
+    typed = state.get("typed", {})
+    body = split_parts(state["text"]).body
+    paragraphs = map(Paragraph.model_validate, state.get("paragraphs", []))
+    return list(
+        dict.fromkeys(
+            fact_id
+            for paragraph in paragraphs
+            if paragraph.text in body
+            for fact_id in paragraph.facts
+            if fact_id in typed
+        )
+    )
+
+
+def _left_out(state: LetterState, paragraphs: Sequence[Paragraph]) -> list[str]:
+    """The typed facts that the writer got and no paragraph of its letter names.
+
+    That is no problem for the writer, because your comment can be "ohne Gehalt". After
+    your own edit, what you have typed again is not missing any more, and what you
+    delete now is not left out by the writer.
+    """
+    named = {fact_id for paragraph in paragraphs for fact_id in paragraph.facts}
+    is_writers = state.get("decided", 0) < state["version"]
+    before = state.get("asked", []) if is_writers else state.get("left_out", [])
+    return [fact_id for fact_id in before if fact_id not in named]
+
+
+def _for_the_writer(state: LetterState) -> list[str]:
+    """The problems without those about your own words. No writer may correct these."""
+    claims = map(Claim.model_validate, state.get("claims", []))
+    yours = {str(claim) for claim in claims if claim.typed}
+    return [problem for problem in state["problems"] if problem not in yours]
+
+
+def _written(state: LetterState) -> list[Paragraph]:
+    """What the writer wrote last. Older code saved it only as ``paragraphs``."""
+    # Not "or": an empty list means that the writer wrote nothing.
+    saved = state["written"] if "written" in state else state.get("paragraphs", [])
+    return [Paragraph.model_validate(paragraph) for paragraph in saved]
+
+
+def _dumped(paragraphs: Iterable[Paragraph]) -> list[dict[str, object]]:
+    """As plain values, the only ones that a run saves."""
+    return [paragraph.model_dump(mode="json") for paragraph in paragraphs]
 
 
 def _whole_letter(state: LetterState, contact: Contact) -> WholeLetter:
@@ -201,9 +295,9 @@ def _whole_letter(state: LetterState, contact: Contact) -> WholeLetter:
 
 
 def after_check(state: LetterState) -> str:
-    """The next step. Your own text has no paragraphs, so no writer changes it."""
-    may_fix = state.get("paragraphs") and state.get("fixes", 0) < MAX_FIXES
-    return "fix" if state["problems"] and may_fix else "review"
+    """The next step. No writer changes what you have just edited, see ``review``."""
+    may_fix = state.get("fixes", 0) < MAX_FIXES
+    return "fix" if _for_the_writer(state) and may_fix else "review"
 
 
 def after_review(state: LetterState) -> str:

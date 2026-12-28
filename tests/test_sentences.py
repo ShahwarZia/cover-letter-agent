@@ -39,6 +39,22 @@ def test_no_claim_about_me(sentence: str) -> None:
     assert claims_in(sentence, COMPANY) == []
 
 
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Ich kann ab dem 1. April 2027 anfangen.",
+        "Ich war dort bis zum 30. Sept. 2024.",
+    ],
+)
+def test_the_day_of_a_date_ends_no_sentence(sentence: str) -> None:
+    assert claims_in(sentence, COMPANY) == [sentence]
+
+
+def test_a_number_at_the_end_ends_a_sentence() -> None:
+    text = "Ich nutze Vue 3. Außerdem war ich dort seit 2021. Mai war gut für mich."
+    assert len(claims_in(text, COMPANY)) == 3
+
+
 def test_each_sentence_counts_alone() -> None:
     text = "Ich lerne gern, z. B. Rust. Das hilft mir!\nSie nutzen Vue. Ich auch."
     assert claims_in(text, COMPANY) == [

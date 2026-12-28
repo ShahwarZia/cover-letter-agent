@@ -24,6 +24,7 @@ What is true
 - "mitentwickelt" and "mitgearbeitet" mean: as part of a team. Keep that meaning.
 - Keep what a result says. "gültig" does not mean "richtig".
 - No date when the applicant can start, unless a fact says it.
+- "Written by the applicant" holds sentences that the applicant has typed into this letter. What they say has to stay in it, also if it gets shorter, and you may say it in other words. Only the applicant's comment can change or remove it.
 
 How it sounds
 - The applicant's German is on level {level}: common words, mostly main clauses, at most one subordinate clause in a sentence. Correct German with ß.

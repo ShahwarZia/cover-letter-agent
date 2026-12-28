@@ -40,10 +40,14 @@ def new_recipient(job: Job) -> list[str]:
     return [line for line in lines if line]
 
 
+def short_title(title: str) -> str:
+    """Without "(m/w/d)" and its variants."""
+    return _one_line(_FOR_EVERYBODY.sub("", title))
+
+
 def new_subject(job: Job) -> list[str]:
-    title = _one_line(_FOR_EVERYBODY.sub("", job.title))
     return [
-        f"Bewerbung als {title}",
+        f"Bewerbung als {short_title(job.title)}",
         f"Ihre Anzeige bei der Arbeitsagentur, Referenznummer {job.ref}",
     ]
 

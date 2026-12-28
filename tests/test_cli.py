@@ -355,7 +355,8 @@ def test_the_model_corrects_a_false_claim(service: FakeService, capsys: Capsys) 
     assert "\nproblems: none\n" in err
 
     _, correction = service.prompts
-    assert "\nSeit 2018 baue ich Webanwendungen.\n" in correction
+    # As it stands in the letter: small after the salutation.
+    assert "\nseit 2018 baue ich Webanwendungen.\n" in correction
     assert f"\n- {problem}\n" in correction
 
 
@@ -576,8 +577,9 @@ def test_edit_prints_the_problems_and_what_comes_next(
     assert main(["edit", run_id, str(file)]) == 0
     assert capsys.readouterr().err == (
         f"\nrun {run_id}, version 2: waiting for your decision\njob: {JOB}\n"
-        f"{CHECK_ADDRESS}problem: the letter needs 2 pages\n"
-        f"{_next_commands(run_id)}"
+        # My own lines are a typed fact now.
+        f"{CHECK_ADDRESS}facts: paragraph 1: T1\nnot in your facts: Kubernetes\n"
+        f"problem: the letter needs 2 pages\n{_next_commands(run_id)}"
     )
     assert main(["list"]) == 0
     assert capsys.readouterr().out == (

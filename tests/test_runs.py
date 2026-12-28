@@ -1,10 +1,10 @@
 import asyncio
 import sqlite3
-from collections.abc import AsyncIterator, Coroutine
+from collections.abc import Coroutine
 from contextlib import AbstractAsyncContextManager, closing
 from dataclasses import replace
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import pytest
 from job_match_agent.profile import Language
@@ -13,7 +13,6 @@ from langgraph.checkpoint.base import (
     ChannelVersions,
     Checkpoint,
     CheckpointMetadata,
-    CheckpointTuple,
     empty_checkpoint,
 )
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -22,13 +21,20 @@ from langsmith.utils import tracing_is_enabled
 from pdfs import PNG, count_pictures, pdf_text, squeezed
 from pydantic import ValidationError
 
+from cover_letter_agent.claims.check import Claim
 from cover_letter_agent.events import Corrects, Event, NotCorrected, Report
 from cover_letter_agent.export.pdf import ExportError, WholeLetter, letter_pictures
 from cover_letter_agent.heading import new_subject
 from cover_letter_agent.inputs.job import Job
 from cover_letter_agent.inputs.load import Inputs, load_sample
 from cover_letter_agent.inputs.me import Contact, Me, MeError, Place
-from cover_letter_agent.letter import letter_text, only_paragraphs
+from cover_letter_agent.letter import (
+    GREETING,
+    INVITATION,
+    as_in_letter,
+    letter_text,
+    only_paragraphs,
+)
 from cover_letter_agent.workflow.graph import build_graph
 from cover_letter_agent.workflow.runs import (
     ContactDetailsError,
@@ -41,6 +47,7 @@ from cover_letter_agent.workflow.runs import (
     OutdatedError,
     Refresh,
     StepError,
+    TypedPlace,
     UnknownRunError,
     open_runs,
 )
@@ -76,6 +83,28 @@ FALSE_DRAFT = Draft(
     gaps=(),
 )
 PROBLEM = "paragraph 1: the number 2018 is not in any fact of Muster Web"
+
+
+def _in_letter(draft: Draft) -> tuple[Paragraph, ...]:
+    """Its paragraphs as a run has them: below the salutation, down to the greeting."""
+    texts = as_in_letter([paragraph.text for paragraph in draft.paragraphs])
+    written = (
+        Paragraph(facts=paragraph.facts, text=text)
+        for paragraph, text in zip(draft.paragraphs, texts, strict=True)
+    )
+    return (*written, *_no_facts(INVITATION, GREETING))
+
+
+def _typed(text: str) -> dict[str, Any]:  # Any: fields of different types
+    """A letter that is one sentence of mine, which no fact shows."""
+    return {
+        "paragraphs": (Paragraph(facts=("T1",), text=text),),
+        "typed": (("T1", text),),
+    }
+
+
+def _no_facts(*texts: str) -> tuple[Paragraph, ...]:
+    return tuple(Paragraph(facts=(), text=text) for text in texts)
 
 
 class BrokenWriter:
@@ -225,7 +254,7 @@ async def test_a_run_saves_the_letter_with_its_facts_and_its_gaps(
     async with _open_runs(db, letters, BrokenWriter()) as runs:
         assert await runs.get(letter.run_id) == letter
     assert letter.text == letter_text([part.text for part in DRAFT.paragraphs])
-    assert letter.paragraphs == DRAFT.paragraphs
+    assert letter.paragraphs == _in_letter(DRAFT)
     assert letter.gaps == DRAFT.gaps
 
 
@@ -291,16 +320,20 @@ async def test_a_review_shows_the_facts_that_the_letter_names(
     async with _open_runs(db, letters, AnsweringWriter(draft, draft)) as runs:
         letter = await runs.start(SAMPLE)
         assert "paragraph 2: there is no fact F99" in letter.problems
-        assert await runs.facts(letter) == {
-            "F1": NamedFact(
-                SAMPLE.me.facts["F1"], Place(kind="work", employer="Muster Web GmbH")
-            ),
-            "F4": NamedFact(SAMPLE.me.facts["F4"], Place(kind="education")),
-            "L1": NamedFact("Sprachen: Deutsch fließend, Englisch sehr gut", None),
-        }
-        # The text is mine now, so no fact belongs to it any more.
+        # All my facts, also those that the letter doesn't name. F99 is no fact.
+        facts = await runs.facts(letter)
+        assert set(facts) == {*SAMPLE.me.facts, "L1"}
+        assert facts["F1"] == NamedFact(
+            SAMPLE.me.facts["F1"], Place(kind="work", employer="Muster Web GmbH")
+        )
+        assert facts["L1"] == NamedFact(
+            "Sprachen: Deutsch fließend, Englisch sehr gut", None
+        )
+        # A typed fact comes on top of mine.
         edit = Decision(action="edit", text="Mein Text")
-        assert await runs.facts(await runs.decide(letter.run_id, edit)) == {}
+        facts = await runs.facts(await runs.decide(letter.run_id, edit))
+        assert facts.pop("T1") == NamedFact("Mein Text", TypedPlace())
+        assert set(facts) == {*SAMPLE.me.facts, "L1"}
         # Another window can delete the run while this one still has the letter.
         await runs.discard(letter.run_id)
         with pytest.raises(UnknownRunError):
@@ -343,12 +376,12 @@ async def test_the_writer_corrects_a_letter_with_a_problem(
         letter = await runs.start(SAMPLE)
     assert (letter.status, letter.version, letter.problems) == ("waiting", 2, ())
     assert letter.text == letter_text([part.text for part in DRAFT.paragraphs])
-    assert (letter.paragraphs, letter.gaps) == (DRAFT.paragraphs, DRAFT.gaps)
+    assert (letter.paragraphs, letter.gaps) == (_in_letter(DRAFT), DRAFT.gaps)
 
     draft, correction = writer.requests
-    assert correction == replace(
-        draft, previous=with_facts(FALSE_DRAFT.paragraphs), problems=(PROBLEM,)
-    )
+    # Without the invitation and the greeting: the writer doesn't write them.
+    previous = with_facts(_in_letter(FALSE_DRAFT)[:2])
+    assert correction == replace(draft, previous=previous, problems=(PROBLEM,))
     assert events == [Corrects(version=1, problems=(PROBLEM,))]
 
 
@@ -388,8 +421,14 @@ async def test_if_the_writer_cannot_correct_a_letter_it_waits_with_its_problems(
     async with _open_runs(db, letters, writer, report=events.append) as runs:
         letter = await runs.start(SAMPLE)
         assert (letter.status, letter.version) == ("waiting", 1)
-        assert letter.paragraphs == FALSE_DRAFT.paragraphs
+        assert letter.paragraphs == _in_letter(FALSE_DRAFT)
         assert letter.problems == (PROBLEM,)
+        claim = Claim(
+            paragraph=1,
+            words="2018",
+            reason="the number 2018 is not in any fact of Muster Web",
+        )
+        assert letter.claims == (claim,)
         assert events[-1] == NotCorrected(version=1, reason="HTTP 503")
         exported = await runs.decide(letter.run_id, APPROVE)
     assert (exported.status, exported.version) == ("exported", 1)
@@ -404,7 +443,7 @@ async def not_corrected(db: Path, letters: Path) -> Letter:
             await runs.start(SAMPLE)
         [failed] = await runs.pending()
     assert (failed.status, failed.failed_step) == ("failed", "fix")
-    assert (failed.version, failed.paragraphs) == (1, FALSE_DRAFT.paragraphs)
+    assert (failed.version, failed.paragraphs) == (1, _in_letter(FALSE_DRAFT))
     return failed
 
 
@@ -432,13 +471,13 @@ async def test_an_approval_after_a_bug_in_the_correction_first_shows_the_letter(
     _assert_exported(exported, not_corrected)
 
 
-@pytest.mark.parametrize("version", [None, 2])
+@pytest.mark.parametrize("names_it", [False, True])
 async def test_an_approval_never_exports_a_letter_that_i_have_not_reviewed(
-    version: int | None, db: Path, letters: Path
+    names_it: bool, db: Path, letters: Path
 ) -> None:
     """I send letter 1 back and press Ctrl+C while the model corrects letter 2.
 
-    The web page names the version that it shows me. That is no review yet: if the
+    The web page names the letter that it shows me. That is no review yet: if the
     program stops a bit earlier, before the check, the page can't show me the problems.
     """
     writer = SlowWriter(DRAFT, FALSE_DRAFT)
@@ -450,37 +489,80 @@ async def test_an_approval_never_exports_a_letter_that_i_have_not_reviewed(
     async with _open_runs(db, letters, BrokenWriter()) as runs:
         [stopped] = await runs.pending()
         assert (stopped.status, stopped.version) == ("unfinished", 2)
+        etag = stopped.etag if names_it else None
         with pytest.raises(NotReviewedError, match="^version 2 was not exp") as caught:
-            await runs.decide(first.run_id, APPROVE, version=version)
+            await runs.decide(first.run_id, APPROVE, etag=etag)
         assert not letters.exists()
         shown = caught.value.letter
         assert shown == replace(stopped, status="waiting")
-        assert shown.paragraphs == FALSE_DRAFT.paragraphs
+        assert shown.paragraphs == _in_letter(FALSE_DRAFT)
         assert shown.problems == (PROBLEM,)
 
-        exported = await runs.decide(first.run_id, APPROVE, version=version)
+        exported = await runs.decide(first.run_id, APPROVE, etag=etag)
     _assert_exported(exported, shown)
 
 
 @pytest.mark.parametrize(
     "decision", [APPROVE, SEND_BACK, Decision(action="edit", text="Mein Text")]
 )
-async def test_a_decision_on_an_older_version_changes_nothing(
+async def test_a_decision_on_an_older_letter_changes_nothing(
     decision: Decision, db: Path, letters: Path
 ) -> None:
     """The page in one tab still shows letter 1, and I have sent it back in another."""
     async with _open_runs(db, letters, FakeWriter()) as runs:
         first = await runs.start(SAMPLE)
-        second = await runs.decide(first.run_id, SEND_BACK, version=1)
-        with pytest.raises(
-            OutdatedError, match="^version 1 is not the last one, version 2 is$"
-        ):
-            await runs.decide(first.run_id, decision, version=1)
+        second = await runs.decide(first.run_id, SEND_BACK, etag=first.etag)
+        with pytest.raises(OutdatedError, match="changed since you have seen it"):
+            await runs.decide(first.run_id, decision, etag=first.etag)
         assert await runs.get(first.run_id) == second
         assert not letters.exists()
 
-        decided = await runs.decide(first.run_id, decision, version=2)
+        decided = await runs.decide(first.run_id, decision, etag=second.etag)
     assert decided != second
+
+
+class EditedMeanwhile:
+    """While it writes letter 2, I edit letter 1 in another window."""
+
+    def __init__(self, db: Path, letters: Path, run_id: str) -> None:
+        self._db, self._letters, self._run_id = db, letters, run_id
+        self.edited: Letter | None = None
+
+    async def write(self, request: LetterRequest) -> Draft:
+        async with _open_runs(self._db, self._letters, BrokenWriter()) as runs:
+            edit = Decision(action="edit", text="Mein Text")
+            self.edited = await runs.decide(self._run_id, edit)
+        return DRAFT
+
+
+async def test_two_windows_can_save_the_same_version_but_not_the_same_etag(
+    db: Path, letters: Path
+) -> None:
+    """The page shows my text. The other letter must not go out with my click."""
+    async with _open_runs(db, letters, FakeWriter()) as runs:
+        first = await runs.start(SAMPLE)
+        await runs.decide(first.run_id, SEND_BACK, write=False)
+    other_window = EditedMeanwhile(db, letters, first.run_id)
+    async with _open_runs(db, letters, other_window) as runs:
+        written = await runs.retry(first.run_id)
+        mine = other_window.edited
+        assert mine is not None
+        assert (written.version, mine.version) == (2, 2)
+        assert written.text != mine.text
+        with pytest.raises(OutdatedError):
+            await runs.decide(first.run_id, APPROVE, etag=mine.etag)
+    assert not letters.exists()
+
+
+def test_the_heading_belongs_to_the_etag() -> None:
+    letter = Letter("run", None, "waiting", 1, "Text", (), "")
+    others = (
+        replace(letter, text="Anderer Text"),
+        replace(letter, recipient=("Muster AG",)),
+        replace(letter, subject=("Bewerbung",)),
+    )
+    assert len({letter.etag, *(other.etag for other in others)}) == 4
+    assert replace(letter, version=2).etag == letter.etag
 
 
 async def test_a_run_stopped_right_after_a_step_goes_on_with_what_show_prints(
@@ -609,7 +691,8 @@ async def test_a_run_saved_by_older_code_shows_its_heading_before_an_export(
         assert old.subject == tuple(new_subject(SAMPLE.job))
         with pytest.raises(NotReviewedError) as caught:
             await runs.decide("old", APPROVE)
-        assert caught.value.letter == old
+        # The check has run now, so it has its paragraphs too.
+        assert caught.value.letter == replace(old, **_typed("Alter Brief"))
         assert not letters.exists()
         assert (await runs.decide("old", APPROVE)).status == "exported"
 
@@ -624,7 +707,12 @@ async def test_a_retry_of_an_old_export_first_shows_the_heading_too(
         assert (failed.status, failed.failed_step) == ("failed", "export")
         with pytest.raises(NotReviewedError) as caught:
             await runs.retry("old")
-        assert caught.value.letter == replace(failed, status="waiting", failed_step="")
+        assert caught.value.letter == replace(
+            failed,
+            status="waiting",
+            failed_step="",
+            **_typed("Alter Brief"),
+        )
         assert not letters.exists()
         assert (await runs.decide("old", APPROVE)).status == "exported"
 
@@ -634,7 +722,9 @@ async def test_a_run_saved_by_older_code_still_works(db: Path, letters: Path) ->
     async with _open_runs(db, letters, FailingWriter()) as runs:
         [letter] = await runs.pending()
         assert (letter.text, letter.paragraphs, letter.gaps) == ("Alter Brief", (), ())
-        assert await runs.facts(letter) == {}
+        # All the facts of the run, without places, because it had none.
+        facts = await runs.facts(letter)
+        assert {fact.place for fact in facts.values()} == {None}
         assert letter.job == SAMPLE.job.model_copy(update={"street": "", "city": ""})
         with pytest.raises(StepError):
             await runs.decide("old", SEND_BACK)
@@ -645,7 +735,7 @@ async def test_a_run_saved_by_older_code_still_works(db: Path, letters: Path) ->
         await runs.decide("old", SEND_BACK, write=False)
         assert writer.requests == []
         sent_back = await runs.retry("old")
-        assert sent_back.paragraphs == DRAFT.paragraphs
+        assert sent_back.paragraphs == _in_letter(DRAFT)
         facts = await runs.facts(sent_back)
         assert facts["F1"] == NamedFact(SAMPLE.me.facts["F1"], None)  # it had no places
         exported = await runs.decide("old", APPROVE)
@@ -817,7 +907,7 @@ async def test_if_a_file_cannot_be_used_the_run_still_waits(
 async def test_an_edited_letter_waits_again_with_its_problems(
     db: Path, letters: Path
 ) -> None:
-    """It has no facts and no gaps any more, because the text is mine now."""
+    """My own text has no facts here. The gaps stay."""
     my_text = "Zeile\n" * 60
     async with _open_runs(db, letters, FakeWriter()) as runs:
         letter = await runs.start(SAMPLE)
@@ -832,10 +922,37 @@ async def test_an_edited_letter_waits_again_with_its_problems(
         path="",
         recipient=letter.recipient,
         subject=letter.subject,
-        paragraphs=(),
-        gaps=(),
+        paragraphs=(Paragraph(facts=("T1",), text=my_text.strip()),),
+        gaps=letter.gaps,
         decided=2,  # not 1: I wrote version 2 myself, so I know it
+        typed=(("T1", " ".join(my_text.split())),),
     )
+
+
+async def test_after_an_edit_each_paragraph_keeps_its_facts(
+    db: Path, letters: Path
+) -> None:
+    async with _open_runs(db, letters, AnsweringWriter(DRAFT)) as runs:
+        letter = await runs.start(SAMPLE)
+        text = letter.text.replace("baue ich", "baue ich gern")
+        edited = await runs.decide(letter.run_id, Decision(action="edit", text=text))
+    facts = [paragraph.facts for paragraph in edited.paragraphs]
+    assert facts == [("F1", "F2"), ("F4",), (), ()]
+    assert (edited.gaps, edited.problems) == (DRAFT.gaps, ())
+
+
+async def test_an_old_letter_that_i_bring_back_has_its_facts_again(
+    db: Path, letters: Path
+) -> None:
+    """The first one has no name and no number to search for."""
+    first = Paragraph(facts=("F2",), text="Mir ist wichtig, dass ein Programm hilft.")
+    old = Draft(paragraphs=(first,), gaps=())
+    async with _open_runs(db, letters, AnsweringWriter(old, DRAFT)) as runs:
+        letter = await runs.start(SAMPLE)
+        await runs.decide(letter.run_id, SEND_BACK)
+        edit = Decision(action="edit", text=letter.text)
+        back = await runs.decide(letter.run_id, edit)
+    assert back.paragraphs == letter.paragraphs
 
 
 async def test_an_edit_of_the_heading_keeps_the_text_and_its_facts(
@@ -1111,7 +1228,11 @@ async def test_after_a_failed_or_stopped_send_back_the_last_letter_can_be_edited
         edit = Decision(action="edit", text="Mein Text")
         edited = await runs.decide(sent_back.run_id, edit)
     assert edited == replace(
-        sent_back, version=2, text="Mein Text", paragraphs=(), gaps=(), decided=2
+        sent_back,
+        version=2,
+        text="Mein Text",
+        decided=2,
+        **_typed("Mein Text"),
     )
 
 
@@ -1315,19 +1436,22 @@ async def test_a_run_that_another_window_deletes_meanwhile_is_not_in_the_list(
     db: Path, letters: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The list reads the IDs first and then each run."""
-    read_ids = AsyncSqliteSaver.alist
+    read_ids = LetterRuns._run_ids
     async with _open_runs(db, letters, FakeWriter()) as runs:
         kept, deleted = await runs.start(SAMPLE), await runs.start(SAMPLE)
 
-        async def alist(
-            self: AsyncSqliteSaver, config: RunnableConfig | None
-        ) -> AsyncIterator[CheckpointTuple]:
-            async for saved in read_ids(self, config):
-                yield saved
-            await self.adelete_thread(deleted.run_id)
+        async def run_ids(self: LetterRuns) -> list[str]:
+            ids = await read_ids(self)
+            await self.discard(deleted.run_id)
+            return ids
 
-        monkeypatch.setattr(AsyncSqliteSaver, "alist", alist)
+        monkeypatch.setattr(LetterRuns, "_run_ids", run_ids)
         assert await runs.all() == [kept]
+
+
+async def test_a_new_file_has_an_empty_list(db: Path, letters: Path) -> None:
+    async with _open_runs(db, letters, FakeWriter()) as runs:
+        assert await runs.all() == []
 
 
 async def test_tracing_is_off_in_every_step(db: Path, letters: Path) -> None:
