@@ -76,7 +76,9 @@ async def test_an_unknown_number_gives_the_error_of_the_real_job_board() -> None
 
 
 def test_her_profile_finds_all_jobs_and_the_best_match_first(api: TestClient) -> None:
-    found = [job["ref"] for job in api.get("/jobs").json()["jobs"]]
+    answer = api.post("/jobs/search", json={}).json()
+    assert answer["counts"]["more_on_board"] == 0
+    found = [job["ref"] for job in answer["jobs"]]
     assert found[0] == HOSPITALS
     assert sorted(found) == ALL
 
@@ -84,7 +86,7 @@ def test_her_profile_finds_all_jobs_and_the_best_match_first(api: TestClient) ->
 def test_one_ad_asks_for_better_english_than_hers(api: TestClient) -> None:
     gaps = {
         (job["ref"], language["language"])
-        for job in api.get("/jobs").json()["jobs"]
+        for job in api.post("/jobs/search", json={}).json()["jobs"]
         for language in job["languages"]
         if language["verdict"] == "gap"
     }

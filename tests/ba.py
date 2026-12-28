@@ -40,6 +40,7 @@ class FakeBA:
         ).encode()
         self.searches: list[tuple[str, str, int]] = []  # term, place, radius
         self.sizes: list[int] = []  # how many results each search has asked for
+        self.broken_term = ""  # only the search for this one gets an error
 
     def open(self) -> JobsucheClient:
         transport = httpx.MockTransport(self._answer)
@@ -50,6 +51,8 @@ class FakeBA:
             asked = request.url.params
             self.searches.append((asked["was"], asked["wo"], int(asked["umkreis"])))
             self.sizes.append(int(asked["size"]))
+            if asked["was"] == self.broken_term:
+                return httpx.Response(503)
             return httpx.Response(self.status, content=self.found)
         ref = base64.b64decode(request.url.path.rpartition("/")[2]).decode()
         if ref not in self.ads:

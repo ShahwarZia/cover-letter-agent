@@ -3,14 +3,17 @@
 import json
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from ba import OTHER_REF, REF, FakeBA, job_ad, local_client
 from fastapi.testclient import TestClient
+from httpx2 import Response  # the answers of TestClient
 
 from cover_letter_agent.api.app import create_app
 from cover_letter_agent.api.sources import my_sources
-from cover_letter_agent.paths import profile_file
+from cover_letter_agent.paths import found_jobs_file, profile_file
 
 pytestmark = pytest.mark.usefixtures("sample_files")
 
@@ -32,16 +35,35 @@ def _change_profile(**fields: object) -> None:
     profile_file().write_text(json.dumps(profile | fields))
 
 
+def _search(api: TestClient, **values: object) -> Response:
+    return api.post("/jobs/search", json=values)
+
+
+def test_before_the_first_search_the_list_is_empty(ba: FakeBA, api: TestClient) -> None:
+    assert api.get("/jobs").json() == {
+        "searched_at": None,
+        "search": None,
+        "counts": None,
+        "jobs": [],
+    }
+    assert ba.searches == []
+
+
 def test_the_search_and_the_order_come_from_my_profile(
     ba: FakeBA, api: TestClient
 ) -> None:
-    answer = api.get("/jobs")
+    before = datetime.now(UTC)
+    answer = _search(api)
     assert answer.status_code == 200
+    searched_at = answer.json()["searched_at"]
+    assert before <= datetime.fromisoformat(searched_at) <= datetime.now(UTC)
     assert answer.json() == {
+        "searched_at": searched_at,
         "search": {
             "search_terms": ["Softwareentwickler", "Frontend Entwickler"],
             "where": "Berlin",
             "radius_km": 25,
+            "is_own": False,
         },
         "counts": {
             "searches": 2,
@@ -57,6 +79,7 @@ def test_the_search_and_the_order_come_from_my_profile(
             {
                 "ref": REF,
                 "title": "Softwareentwickler (m/w/d)",
+                "short_title": "Softwareentwickler",
                 "employer": "Beispiel GmbH",
                 "city": "Berlin",
                 "skill_hits": ["Vue 3", "TypeScript"],
@@ -74,6 +97,7 @@ def test_the_search_and_the_order_come_from_my_profile(
             {
                 "ref": OTHER_REF,
                 "title": "Softwareentwickler (m/w/d)",
+                "short_title": "Softwareentwickler",
                 "employer": "Beispiel GmbH",
                 "city": "Berlin",
                 "skill_hits": [],
@@ -89,27 +113,65 @@ def test_the_search_and_the_order_come_from_my_profile(
     ]
 
 
-def test_a_value_counts_only_for_its_request(ba: FakeBA, api: TestClient) -> None:
-    url = "/jobs?search_terms=Vue&search_terms=%20Nuxt%20&where=Ulm&radius_km=50"
-    assert api.get(url).json()["search"] == {
+def test_the_list_is_there_without_a_search_also_after_a_restart(
+    ba: FakeBA, api: TestClient
+) -> None:
+    found = _search(api).json()
+    asked = list(ba.searches)
+    profile_file().unlink()  # a saved list needs no profile either
+    assert api.get("/jobs").json() == found
+    with local_client(create_app(replace(my_sources(), open_board=ba.open))) as again:
+        assert again.get("/jobs").json() == found
+    assert ba.searches == asked
+
+
+def test_a_value_counts_only_for_its_search(ba: FakeBA, api: TestClient) -> None:
+    used = _search(api, search_terms=["Vue", " Nuxt "], where="Ulm", radius_km=50)
+    assert used.json()["search"] == {
         "search_terms": ["Vue", "Nuxt"],
         "where": "Ulm",
         "radius_km": 50,
+        "is_own": True,
     }
     assert ba.searches == [("Vue", "Ulm", 50), ("Nuxt", "Ulm", 50)]
 
-    assert api.get("/jobs?radius_km=0").json()["search"] == {
+    assert _search(api, radius_km=0).json()["search"] == {
         "search_terms": ["Softwareentwickler", "Frontend Entwickler"],
         "where": "Berlin",
         "radius_km": 0,
+        "is_own": True,
     }
+
+
+@pytest.mark.parametrize(
+    ("values", "is_own"),
+    [
+        # The form sends all its fields, also if I have changed none of them.
+        (
+            {
+                "search_terms": ["frontend entwickler", "Softwareentwickler"],
+                "where": "berlin",
+                "radius_km": 25,
+            },
+            False,
+        ),
+        ({"search_terms": ["Softwareentwickler"]}, True),
+        ({"where": "Ulm"}, True),
+        ({"radius_km": 50}, True),
+    ],
+)
+def test_a_search_is_my_own_if_it_differs_from_my_profile(
+    api: TestClient, values: dict[str, object], is_own: bool
+) -> None:
+    assert _search(api, **values).json()["search"]["is_own"] is is_own
 
 
 def test_the_answer_names_only_the_search_terms_that_were_used(
     ba: FakeBA, api: TestClient
 ) -> None:
     _change_profile(search_terms=["Vue", "Nuxt", "Node.js", "Python", "Java"])
-    used = api.get("/jobs").json()["search"]
+    used = _search(api).json()["search"]
+    assert used["is_own"] is False
     assert used["search_terms"] == ["Vue", "Nuxt", "Node.js", "Python"]
     assert [term for term, _, _ in ba.searches] == used["search_terms"]
 
@@ -121,7 +183,7 @@ def test_the_answer_names_only_the_search_terms_that_were_used(
 def test_the_search_terms_share_the_results(
     ba: FakeBA, api: TestClient, terms: list[str], sizes: list[int]
 ) -> None:
-    assert api.get("/jobs", params={"search_terms": terms}).status_code == 200
+    assert _search(api, search_terms=terms).status_code == 200
     assert ba.sizes == sizes
 
 
@@ -133,22 +195,24 @@ def test_a_search_reads_up_to_100_ads(ba: FakeBA, api: TestClient) -> None:
     ba.found = json.dumps(
         {"maxErgebnisse": 300, "page": 1, "size": 100, "ergebnisliste": hits}
     ).encode()
-    answer = api.get("/jobs?search_terms=Vue").json()
+    answer = _search(api, search_terms=["Vue"]).json()
     assert {job["ref"] for job in answer["jobs"]} == set(refs)
     assert answer["counts"]["more_on_board"] == 200
 
 
 @pytest.mark.parametrize(
-    "query",
+    "values",
     [
-        pytest.param("&".join(["search_terms=Vue"] * 5), id="five-terms"),
-        pytest.param("search_terms=V", id="short-term"),
-        pytest.param("where=U", id="short-place"),
-        pytest.param("radius_km=101", id="far-away"),
+        pytest.param({"search_terms": ["Vue"] * 5}, id="five-terms"),
+        pytest.param({"search_terms": ["V"]}, id="short-term"),
+        pytest.param({"where": "U"}, id="short-place"),
+        pytest.param({"radius_km": 101}, id="far-away"),
     ],
 )
-def test_a_wrong_value_costs_no_search(ba: FakeBA, api: TestClient, query: str) -> None:
-    assert api.get(f"/jobs?{query}").status_code == 422
+def test_a_wrong_value_costs_no_search(
+    ba: FakeBA, api: TestClient, values: dict[str, object]
+) -> None:
+    assert _search(api, **values).status_code == 422
     assert ba.searches == []
 
 
@@ -156,24 +220,29 @@ def test_without_a_city_the_request_has_to_name_a_place(
     ba: FakeBA, api: TestClient
 ) -> None:
     _change_profile(city=None)
-    answer = api.get("/jobs")
+    answer = _search(api)
     assert ba.searches == []
-    assert api.get("/jobs?where=Ulm").status_code == 200
+    assert _search(api, where="Ulm").json()["search"]["is_own"] is True
     assert answer.status_code == 409
     assert answer.json() == {
         "detail": "your profile has no city, so say where to search"
     }
 
 
+NOTHING = b'{"maxErgebnisse": 0, "page": 1, "size": 25}'
+
+
 def test_a_search_that_finds_nothing_is_no_error(ba: FakeBA, api: TestClient) -> None:
-    ba.found = b'{"maxErgebnisse": 0, "page": 1, "size": 25}'
-    answer = api.get("/jobs")
+    _search(api)
+    ba.found = NOTHING
+    answer = _search(api)
     assert (answer.status_code, answer.json()["jobs"]) == (200, [])
+    assert api.get("/jobs").json() == answer.json()
 
 
 def test_one_odd_ad_hides_no_other_job(ba: FakeBA, api: TestClient) -> None:
     ba.ads[REF] = b"{}"
-    answer = api.get("/jobs").json()
+    answer = _search(api).json()
     assert [job["ref"] for job in answer["jobs"]] == [OTHER_REF]
     assert (answer["counts"]["read"], answer["counts"]["failed"]) == (1, 1)
 
@@ -181,15 +250,67 @@ def test_one_odd_ad_hides_no_other_job(ba: FakeBA, api: TestClient) -> None:
 def test_no_usable_answer_is_an_error_and_not_an_empty_list(
     ba: FakeBA, api: TestClient
 ) -> None:
+    """And the jobs of the last search stay."""
+    last = _search(api).json()
     ba.ads = dict.fromkeys(ba.ads, b"{}")  # the searches work, but no ad can be read
-    no_ad = api.get("/jobs")
+    no_ad = _search(api)
     ba.found = b"{}"  # the searches can't be read either
-    no_search = api.get("/jobs")
+    no_search = _search(api)
+    ba.found, ba.broken_term = NOTHING, "Vue"  # nothing for "Cobol", an error for "Vue"
+    half = _search(api, search_terms=["Vue", "Cobol"])
     ba.status = 503
-    down = api.get("/jobs")
-    for answer in (no_ad, no_search, down):
+    down = _search(api)
+    for answer in (no_ad, no_search, half, down):
         assert answer.status_code == 502
         assert answer.json() == {"detail": "the job board gave no usable answer"}
+    assert api.get("/jobs").json() == last
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        (b'{"jobs": [', "Invalid JSON"),
+        (b'{"jobs": [{"ref": "10000-1-S"}]}', "jobs.0.title: Field required"),
+    ],
+)
+def test_a_damaged_file_costs_only_a_new_search(
+    api: TestClient, caplog: pytest.LogCaptureFixture, content: bytes, reason: str
+) -> None:
+    """For example after an update of job-match-mcp that has changed a job."""
+    empty = api.get("/jobs").json()
+    found_jobs_file().write_bytes(content)
+    assert api.get("/jobs").json() == empty
+    [message] = caplog.messages  # only the terminal says why
+    assert message.startswith(f"{found_jobs_file()}: ")
+    assert reason in message
+    found = _search(api).json()
+    assert len(found["jobs"]) == 2
+    assert api.get("/jobs").json() == found
+
+
+def test_a_file_that_cant_be_opened_stops_nothing(
+    api: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    found_jobs_file().mkdir()
+    assert api.get("/jobs").json()["jobs"] == []
+    assert caplog.messages == [
+        f"{found_jobs_file()}: Is a directory. Search again to replace it"
+    ]
+
+
+def test_a_crash_while_saving_leaves_the_last_list(
+    api: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    last = _search(api).json()
+
+    def crash(new: Path, file: Path) -> None:
+        raise RuntimeError
+
+    with monkeypatch.context() as patch:
+        patch.setattr("os.replace", crash)
+        with pytest.raises(RuntimeError):
+            _search(api, where="Ulm")
+    assert api.get("/jobs").json() == last
 
 
 def test_one_ad_has_its_text_and_what_it_asks_for(ba: FakeBA, api: TestClient) -> None:

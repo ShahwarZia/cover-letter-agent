@@ -1,4 +1,4 @@
-"""The saved runs of the demo: without anything of yours, and gone at the end."""
+"""What the demo saves: nothing of yours, in temporary folders that are deleted."""
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -7,8 +7,11 @@ from tempfile import TemporaryDirectory
 
 from cover_letter_agent.demo.files import SIGNATURE_FILE
 from cover_letter_agent.events import Report
+from cover_letter_agent.found_jobs import FoundJobs
 from cover_letter_agent.workflow.runs import LetterRuns, open_runs
 from cover_letter_agent.writer.types import PickWriter
+
+_PREFIX = "cover-letter-demo-"
 
 
 @asynccontextmanager
@@ -16,7 +19,7 @@ async def open_demo_runs(
     pick_writer: PickWriter, report: Report
 ) -> AsyncGenerator[LetterRuns]:
     """The runs and the PDFs are in a temporary folder, which is deleted at the end."""
-    with TemporaryDirectory(prefix="cover-letter-demo-") as folder:
+    with TemporaryDirectory(prefix=_PREFIX) as folder:
         async with open_runs(
             Path(folder) / "runs.db",
             Path(folder) / "letters",
@@ -26,3 +29,10 @@ async def open_demo_runs(
             report,
         ) as runs:
             yield runs
+
+
+@asynccontextmanager
+async def open_demo_found_jobs() -> AsyncGenerator[FoundJobs]:
+    """So each demo starts without a search."""
+    with TemporaryDirectory(prefix=_PREFIX) as folder:
+        yield FoundJobs(Path(folder) / "found-jobs.json")
