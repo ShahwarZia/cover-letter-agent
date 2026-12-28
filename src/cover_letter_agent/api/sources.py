@@ -18,7 +18,12 @@ from cover_letter_agent.events import Report
 from cover_letter_agent.found_jobs import FoundJobs
 from cover_letter_agent.llm.settings import load_settings
 from cover_letter_agent.my_runs import open_my_runs
-from cover_letter_agent.paths import found_jobs_file, me_file, profile_file
+from cover_letter_agent.paths import (
+    found_jobs_file,
+    known_jobs_file,
+    me_file,
+    profile_file,
+)
 from cover_letter_agent.workflow.runs import LetterRuns
 
 # Opens the saved runs and closes them again.
@@ -47,7 +52,9 @@ def my_sources() -> Sources:
         me_file=me_file(),
         check_model=load_settings,
         open_runs=open_my_runs,
-        open_found_jobs=lambda: nullcontext(FoundJobs(found_jobs_file())),
+        open_found_jobs=lambda: nullcontext(
+            FoundJobs(found_jobs_file(), known_jobs_file())
+        ),
     )
 
 

@@ -78,6 +78,8 @@ def test_the_search_and_the_order_come_from_my_profile(
         "jobs": [
             {
                 "ref": REF,
+                "is_new": False,
+                "is_hidden": False,
                 "title": "Softwareentwickler (m/w/d)",
                 "short_title": "Softwareentwickler",
                 "employer": "Beispiel GmbH",
@@ -96,6 +98,8 @@ def test_the_search_and_the_order_come_from_my_profile(
             },
             {
                 "ref": OTHER_REF,
+                "is_new": False,
+                "is_hidden": False,
                 "title": "Softwareentwickler (m/w/d)",
                 "short_title": "Softwareentwickler",
                 "employer": "Beispiel GmbH",
@@ -311,6 +315,34 @@ def test_a_crash_while_saving_leaves_the_last_list(
         with pytest.raises(RuntimeError):
             _search(api, where="Ulm")
     assert api.get("/jobs").json() == last
+
+
+def test_i_can_take_a_job_off_the_list_and_bring_it_back(
+    ba: FakeBA, api: TestClient
+) -> None:
+    ref = "10000-123456/7_89AB-S"  # some real ones have a slash
+    ba.ads[ref] = job_ad(ref, "Vue 3")
+    hits = [json.loads(ad) for ad in ba.ads.values()]
+    ba.found = json.dumps(
+        {"maxErgebnisse": 3, "page": 1, "size": 25, "ergebnisliste": hits}
+    ).encode()
+    before = _search(api).json()
+    asked = list(ba.searches)
+
+    without = api.post("/jobs/hidden", json={"ref": ref, "hidden": True})
+    assert without.status_code == 200
+    hidden = {job["ref"]: job["is_hidden"] for job in without.json()["jobs"]}
+    assert hidden == {REF: False, OTHER_REF: False, ref: True}
+    assert api.get("/jobs").json() == without.json()
+
+    again = api.post("/jobs/hidden", json={"ref": ref, "hidden": False})
+    assert again.json() == before
+    assert ba.searches == asked
+
+
+def test_a_job_to_hide_needs_both_fields(api: TestClient) -> None:
+    for body in ({"ref": REF}, {"hidden": True}, {"ref": " ", "hidden": True}):
+        assert api.post("/jobs/hidden", json=body).status_code == 422
 
 
 def test_one_ad_has_its_text_and_what_it_asks_for(ba: FakeBA, api: TestClient) -> None:

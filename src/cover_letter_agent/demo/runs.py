@@ -35,4 +35,6 @@ async def open_demo_runs(
 async def open_demo_found_jobs() -> AsyncGenerator[FoundJobs]:
     """So each demo starts without a search."""
     with TemporaryDirectory(prefix=_PREFIX) as folder:
-        yield FoundJobs(Path(folder) / "found-jobs.json")
+        yield FoundJobs(
+            Path(folder) / "found-jobs.json", Path(folder) / "known-jobs.json"
+        )

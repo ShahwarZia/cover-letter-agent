@@ -14,6 +14,7 @@ from cover_letter_agent.api.sources import demo_sources
 from cover_letter_agent.demo.board import DemoBoard
 from cover_letter_agent.paths import (
     found_jobs_file,
+    known_jobs_file,
     letters_folder,
     me_file,
     profile_file,
@@ -80,7 +81,7 @@ def test_the_demo_works_although_all_of_mine_is_broken(
     """A letter gets from the click to the PDF, and in the end nothing is left."""
     signature = signature_file().with_suffix(".jpg")
     mine = [profile_file(), me_file(), signature, runs_db(), found_jobs_file()]
-    mine.append(Path(".env"))
+    mine += [known_jobs_file(), Path(".env")]
     for file in mine:
         file.parent.mkdir(exist_ok=True)
         file.write_text("broken")
@@ -100,6 +101,8 @@ def test_the_demo_works_although_all_of_mine_is_broken(
         found = api.post("/jobs/search", json={}).json()
         assert [job["ref"] for job in found["jobs"]][0] == REFS[0]
         assert api.get("/jobs").json() == found
+        hidden = api.post("/jobs/hidden", json={"ref": REFS[0], "hidden": True})
+        assert hidden.json()["jobs"][0]["is_hidden"]
         first, shorter = _from_the_click_to_the_pdf(api, REFS[0])
     assert "2021 bis 2026" in first  # corrected, the model wrote 2019
     assert "2021" not in shorter

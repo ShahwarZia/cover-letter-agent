@@ -1,4 +1,4 @@
-"""``/jobs``: the list of the last search, a new search, and one job ad.
+"""``/jobs``: the list of the last search, a new search, jobs to hide, and one job ad.
 
 Only an adapter. job-match-mcp plans the searches, reads the ads and compares them with
 your profile, in the same way as for Claude. ``FoundJobs`` remembers the list.
@@ -40,6 +40,11 @@ class NewSearch(BaseModel):
     search_terms: SearchTerms | None = None
     where: Where | None = None
     radius_km: RadiusKm | None = None
+
+
+class HiddenJob(BaseModel):
+    ref: Ref  # not in the URL, because some reference numbers have a slash
+    hidden: bool  # False brings it back
 
 
 # create_app() puts these three into app.state.
@@ -110,6 +115,16 @@ async def search_jobs(
     used = _used(searches)
     used.is_own = _is_own(used, profile)
     found_jobs.save(used, found.counts, found.jobs)
+    return found_jobs.get()
+
+
+@router.post("/hidden")
+async def hide_job(job: HiddenJob, found_jobs: MyFoundJobs) -> JobList:
+    """Takes a job off the list or brings it back, also for all later searches.
+
+    The job stays in the answer with ``is_hidden``, so that a page can show it again.
+    """
+    found_jobs.hide(job.ref, hidden=job.hidden)
     return found_jobs.get()
 
 

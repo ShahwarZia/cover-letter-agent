@@ -5,6 +5,7 @@ import pytest
 from cover_letter_agent.paths import (
     data_folder,
     found_jobs_file,
+    known_jobs_file,
     letters_folder,
     me_file,
     profile_file,
@@ -23,6 +24,7 @@ def test_the_files_are_in_xdg_data_home(
     assert runs_db() == folder / "runs.db"
     assert letters_folder() == folder / "letters"
     assert found_jobs_file() == folder / "found-jobs.json"
+    assert known_jobs_file() == folder / "known-jobs.json"
     assert me_file() == folder / "me.toml"
     assert signature_file() == folder / "signature.png"
     # job-match-mcp picks this name.

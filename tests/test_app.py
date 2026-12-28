@@ -139,6 +139,7 @@ def test_no_website_may_read_an_answer() -> None:
         ("get", "/setup", []),
         ("get", "/jobs", []),
         ("post", "/jobs/search", ["409", "502"]),
+        ("post", "/jobs/hidden", []),
         ("get", "/jobs/{ref}", ["404", "409", "502"]),
         ("post", "/letters", ["404", "409", "502"]),
         ("get", "/letters", []),
