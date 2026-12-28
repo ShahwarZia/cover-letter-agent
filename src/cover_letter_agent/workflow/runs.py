@@ -4,8 +4,8 @@ import asyncio
 from collections.abc import AsyncGenerator, Callable, Iterable, Sequence
 from contextlib import asynccontextmanager, suppress
 from contextvars import ContextVar
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, field
+from datetime import date, datetime
 from pathlib import Path
 from typing import Literal, cast
 from uuid import uuid4
@@ -71,6 +71,8 @@ class Letter:
     claims: tuple[Claim, ...] = ()  # the problems of the paragraphs, with their words
     typed: tuple[tuple[str, str], ...] = ()  # your typed facts: ID and sentence
     left_out: tuple[str, ...] = ()  # your sentences that the writer has left out
+    # When it was saved last. Not compared: two letters that say the same are equal.
+    changed_at: datetime | None = field(default=None, compare=False)
 
     @property
     def takes_decision(self) -> bool:
@@ -99,11 +101,20 @@ class Letter:
 
 
 @dataclass(frozen=True)
+class TypedPlace:
+    """The place of a typed fact: you have typed it into this letter."""
+
+    kind: Literal["typed"] = "typed"
+    employer: str = ""  # always empty, so that each place has the same fields
+
+
+@dataclass(frozen=True)
 class NamedFact:
-    """A fact that a paragraph names, so that you can compare the two in a review."""
+    """A fact, so that you can compare it with your paragraph in a review."""
 
     text: str
-    place: Place | None  # None: your languages, or a run from before facts had one
+    # None: your languages, or a run from before facts had one
+    place: Place | TypedPlace | None
 
 
 class UnknownRunError(Exception):
@@ -265,31 +276,47 @@ class LetterRuns:
             claims=tuple(map(Claim.model_validate, state["claims"])),
             typed=tuple(state["typed"].items()),
             left_out=tuple(state["typed"][fact_id] for fact_id in state["left_out"]),
+            # LangGraph saves this time with each state.
+            changed_at=datetime.fromisoformat(cast(str, snapshot.created_at)),
         )
 
-    async def facts(self, letter: Letter) -> dict[str, NamedFact]:
-        """The facts that the paragraphs of ``letter`` name, by their ID.
+    async def contact(self, letter: Letter) -> Contact | None:
+        """Your contact details as the run has them. None if it has no inputs.
 
-        From the run's own copy, because the check has compared the letter with these.
-        Your ``me.toml`` can hold others by now. An ID that no fact has is missing here,
-        and the check has reported it.
+        Raises ``UnknownRunError``.
+        """
+        if letter.job is None:
+            return None
+        return (await self._saved_inputs(letter.run_id)).me.contact
+
+    async def facts(self, letter: Letter) -> dict[str, NamedFact]:
+        """All your facts by their ID, because a problem can name any of them.
+
+        And the typed facts that the paragraphs name. From the run's own copy, because
+        the check has compared the letter with these. Your ``me.toml`` can hold others
+        by now.
 
         Not in ``get()``: that one also makes the list. It must not need your profile
         and your facts, or one run that newer code can't read would hide all others.
 
         Raises ``UnknownRunError``.
         """
-        if not letter.paragraphs:
+        if not letter.text:
             return {}
         inputs = await self._saved_inputs(letter.run_id)
         texts = all_facts(inputs.me.facts, inputs.profile.languages)
-        texts |= dict(letter.typed)
-        named = {fact_id for part in letter.paragraphs for fact_id in part.facts}
-        return {
+        facts = {
             fact_id: NamedFact(text, inputs.me.places.get(fact_id))
             for fact_id, text in texts.items()
+        }
+        # Not those that you have deleted or changed since.
+        named = {fact_id for part in letter.paragraphs for fact_id in part.facts}
+        typed = {
+            fact_id: NamedFact(text, TypedPlace())
+            for fact_id, text in letter.typed
             if fact_id in named
         }
+        return facts | typed
 
     async def pages(self, letter: Letter, *, fresh: bool) -> list[bytes]:
         """What an approval would export now, as one picture (SVG) for each page.

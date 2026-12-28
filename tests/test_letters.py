@@ -38,10 +38,24 @@ FACT = (
     "gearbeitet (Vue 3, TypeScript)."
 )
 PROBLEM = "paragraph 1: the number 2018 is not in any fact of Muster Web"  # FALSE_DRAFT
-# The last two paragraphs of every letter that a writer gives.
+# The same as it stands next to its paragraph.
+MARK = {
+    "words": "2018",
+    "reason": "the number 2018 is not in any fact of Muster Web",
+    "typed": False,
+}
+
+
+def _part(text: str, *facts: str) -> dict[str, object]:
+    """A paragraph of the answer without a problem."""
+    return {"text": text, "facts": list(facts), "problems": []}
+
+
+# The first and the last two paragraphs of every letter that a writer gives.
+SALUTATION = _part("Sehr geehrte Damen und Herren,")
 CLOSING = [
-    {"facts": [], "text": "Über eine Einladung zu einem Gespräch freue ich mich."},
-    {"facts": [], "text": "Mit freundlichen Grüßen"},
+    _part("Über eine Einladung zu einem Gespräch freue ich mich."),
+    _part("Mit freundlichen Grüßen"),
 ]
 
 
@@ -151,11 +165,15 @@ async def test_a_letter_from_the_click_to_the_review(
         "job": {
             "ref": REF,
             "title": "Softwareentwickler (m/w/d)",
+            "short_title": "Softwareentwickler",
             "employer": "Beispiel GmbH",
+            "link": f"https://www.arbeitsagentur.de/jobsuche/jobdetail/{REF}",
         },
         "version": 0,
         "state": {"kind": "writing", "since": since, "step": None},
+        "changed_at": new["changed_at"],
         "changed": [],
+        "sender": {"name": "Mara Beispiel", "address": "Musterweg 1, 10115 Berlin"},
         "recipient": ["Beispiel GmbH", "Berlin"],
         "subject": [
             "Bewerbung als Softwareentwickler",
@@ -167,29 +185,37 @@ async def test_a_letter_from_the_click_to_the_review(
         "facts": {},
         "gaps": [],
         "problems": [],
+        "left_out": [],
         "pages": 0,
     }
+    assert start <= datetime.fromisoformat(new["changed_at"]) <= datetime.now(UTC)
     assert (await api.get(f"/letters/{new['run_id']}")).json() == new
 
     writer.answers.put_nowait(DRAFT)
     await _until(api, new["run_id"], "review")
-    assert (await api.get(f"/letters/{new['run_id']}")).json() == new | {
+    ready = (await api.get(f"/letters/{new['run_id']}")).json()
+    assert ready["changed_at"] > new["changed_at"]
+    facts = ready.pop("facts")
+    # All my facts, not only those that the letter names.
+    assert facts.keys() == {"F1", "F2", "F3", "F4", "F5", "L1"}
+    assert facts["F1"] == {
+        "text": FACT,
+        "place": {"kind": "work", "employer": "Muster Web GmbH"},
+    }
+    del new["facts"]
+    assert ready == new | {
         "version": 1,
+        "changed_at": ready["changed_at"],
         "state": {"kind": "review"},
         "text": "Sehr geehrte Damen und Herren,\n\n"
         "seit 2022 baue ich Webanwendungen.\n\n"
         "Über eine Einladung zu einem Gespräch freue ich mich.\n\n"
         "Mit freundlichen Grüßen",
         "paragraphs": [
-            {"facts": ["F1"], "text": "seit 2022 baue ich Webanwendungen."},
+            SALUTATION,
+            _part("seit 2022 baue ich Webanwendungen.", "F1"),
             *CLOSING,
         ],
-        "facts": {
-            "F1": {
-                "text": FACT,
-                "place": {"kind": "work", "employer": "Muster Web GmbH"},
-            }
-        },
         "gaps": ["Kubernetes"],
         "pages": 1,
     }
@@ -212,7 +238,9 @@ async def test_the_page_can_show_what_happens(
 
     writer.answers.put_nowait(FALSE_DRAFT)
     await _until(api, first, "review")
-    assert (await api.get(f"/letters/{first}")).json()["problems"] == [PROBLEM]
+    letter = (await api.get(f"/letters/{first}")).json()
+    # Next to its paragraph, and not twice.
+    assert (letter["paragraphs"][1]["problems"], letter["problems"]) == ([MARK], [])
     assert (await _states(api))[second]["kind"] == "writing"
 
 
@@ -268,7 +296,7 @@ async def test_an_ad_cant_skip_my_approval(ba: FakeBA) -> None:
         run_id = await _start(api)
         await _until(api, run_id, "review")
         letter = (await api.get(f"/letters/{run_id}")).json()
-        assert letter["paragraphs"] == [paragraph, *CLOSING]
+        assert letter["paragraphs"] == [SALUTATION, _part(order, "F1"), *CLOSING]
         assert (await api.get(f"/letters/{run_id}/file")).status_code == 404
     [request] = asked
     assert order in request
@@ -375,6 +403,9 @@ async def test_the_browser_shows_the_pdf_of_an_approved_letter(
     answer = await _decide(api, run_id, 1, "approve")
     assert answer.status_code == 200
     assert answer.json()["state"] == {"kind": "exported"}
+    # The day of my approval, in the list too.
+    [listed] = (await api.get("/letters")).json()
+    assert listed["changed_at"] == answer.json()["changed_at"]
 
     file = await api.get(f"/letters/{run_id}/file")
     assert file.status_code == 200
@@ -405,15 +436,17 @@ async def test_an_edit_is_a_new_version_to_review(
         api, run_id, 1, "edit", text="Mein Text.", recipient=["Neu AG", "", "Bonn"]
     )
     assert answer.status_code == 200
+    typed = {"text": "Mein Text.", "place": {"kind": "typed", "employer": ""}}
     assert answer.json() == old | {
         "version": 2,
         "state": {"kind": "review"},
+        "changed_at": answer.json()["changed_at"],
         "recipient": ["Neu AG", "Bonn"],
         "has_address_from_ad": False,
         "text": "Mein Text.",
         # No fact shows my sentence, so it is a typed fact.
-        "paragraphs": [{"facts": ["T1"], "text": "Mein Text."}],
-        "facts": {"T1": {"text": "Mein Text.", "place": None}},
+        "paragraphs": [_part("Mein Text.", "T1")],
+        "facts": old["facts"] | {"T1": typed},
     }
 
     old_tab = await _decide(api, run_id, 1, "approve")
@@ -487,10 +520,51 @@ async def test_a_letter_that_was_never_checked_is_shown_before_its_export(
     }
     letter = (await api.get(f"/letters/{run_id}")).json()
     assert letter["state"] == {"kind": "review"}
-    assert letter["problems"] == [PROBLEM]
+    assert letter["paragraphs"][1]["problems"] == [MARK]
 
     answer = await _decide(api, run_id, 1, "approve")
     assert answer.json()["state"] == {"kind": "exported"}
+
+
+@pytest.mark.parametrize("salutation", ["Sehr geehrte Frau Muster,\n\n", ""])
+async def test_the_paragraphs_of_my_text_say_what_is_wrong_where(
+    api: httpx.AsyncClient, writer: WaitingWriter, salutation: str
+) -> None:
+    run_id = await _ready(api, writer)
+    mine = "Ich habe  mit Redis\ngearbeitet."
+    text = f"{salutation}{mine}\n\n\nViele Grüße"
+    letter = (await _decide(api, run_id, 1, "edit", text=text)).json()
+
+    paragraphs = letter["paragraphs"]
+    # Joined again, they are my text.
+    assert "\n\n".join(part["text"] for part in paragraphs) == (
+        f"{salutation}{mine}\n\nViele Grüße"
+    )
+    [part] = [part for part in paragraphs if part["text"] == mine]
+    reason = '"Redis" is in none of your facts'
+    assert part["problems"] == [{"words": "Redis", "reason": reason, "typed": True}]
+    assert part["facts"] == ["T1"]
+    assert letter["facts"]["T1"]["place"]["kind"] == "typed"
+    assert letter["problems"] == []
+
+
+async def test_an_old_mark_never_stands_next_to_a_new_text(
+    api: httpx.AsyncClient, writer: WaitingWriter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check of my edit fails, so the run still holds what it found before."""
+    run_id = await _start(api)
+    writer.answers.put_nowait(FALSE_DRAFT)
+    writer.answers.put_nowait(FALSE_DRAFT)  # the correction
+    await _until(api, run_id, "review")
+
+    def bug(letter: object) -> list[str]:
+        raise RuntimeError("the check broke")
+
+    monkeypatch.setattr("cover_letter_agent.workflow.steps.find_problems", bug)
+    with pytest.raises(RuntimeError):  # a 500 for the web app
+        await _decide(api, run_id, 2, "edit", text="Mein Text.")
+    letter = (await api.get(f"/letters/{run_id}")).json()
+    assert letter["paragraphs"] == [_part("Mein Text.")]
 
 
 async def test_a_failed_export_can_be_retried(
@@ -632,7 +706,9 @@ async def test_an_old_run_without_any_values(api: httpx.AsyncClient) -> None:
         "version": 0,
         "state": {"kind": "stopped"},
     }
-    assert (await api.get("/letters")).json() == [short]
+    [listed] = (await api.get("/letters")).json()
+    short["changed_at"] = listed["changed_at"]
+    assert listed == short
     details = (await api.get("/letters/killed")).json()
     assert details == details | short
 

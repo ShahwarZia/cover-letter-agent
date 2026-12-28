@@ -48,6 +48,7 @@ from cover_letter_agent.workflow.runs import (
     OutdatedError,
     Refresh,
     StepError,
+    TypedPlace,
     UnknownRunError,
     open_runs,
 )
@@ -320,17 +321,20 @@ async def test_a_review_shows_the_facts_that_the_letter_names(
     async with _open_runs(db, letters, AnsweringWriter(draft, draft)) as runs:
         letter = await runs.start(SAMPLE)
         assert "paragraph 2: there is no fact F99" in letter.problems
-        assert await runs.facts(letter) == {
-            "F1": NamedFact(
-                SAMPLE.me.facts["F1"], Place(kind="work", employer="Muster Web GmbH")
-            ),
-            "F4": NamedFact(SAMPLE.me.facts["F4"], Place(kind="education")),
-            "L1": NamedFact("Sprachen: Deutsch fließend, Englisch sehr gut", None),
-        }
-        # The text is mine now, so only a typed fact belongs to it.
+        # All my facts, also those that the letter doesn't name. F99 is no fact.
+        facts = await runs.facts(letter)
+        assert set(facts) == {*SAMPLE.me.facts, "L1"}
+        assert facts["F1"] == NamedFact(
+            SAMPLE.me.facts["F1"], Place(kind="work", employer="Muster Web GmbH")
+        )
+        assert facts["L1"] == NamedFact(
+            "Sprachen: Deutsch fließend, Englisch sehr gut", None
+        )
+        # A typed fact comes on top of mine.
         edit = Decision(action="edit", text="Mein Text")
-        mine = {"T1": NamedFact("Mein Text", None)}
-        assert await runs.facts(await runs.decide(letter.run_id, edit)) == mine
+        facts = await runs.facts(await runs.decide(letter.run_id, edit))
+        assert facts.pop("T1") == NamedFact("Mein Text", TypedPlace())
+        assert set(facts) == {*SAMPLE.me.facts, "L1"}
         # Another window can delete the run while this one still has the letter.
         await runs.discard(letter.run_id)
         with pytest.raises(UnknownRunError):
@@ -676,7 +680,9 @@ async def test_a_run_saved_by_older_code_still_works(db: Path, letters: Path) ->
     async with _open_runs(db, letters, FailingWriter()) as runs:
         [letter] = await runs.pending()
         assert (letter.text, letter.paragraphs, letter.gaps) == ("Alter Brief", (), ())
-        assert await runs.facts(letter) == {}
+        # All the facts of the run, without places, because it had none.
+        facts = await runs.facts(letter)
+        assert {fact.place for fact in facts.values()} == {None}
         assert letter.job == SAMPLE.job.model_copy(update={"street": "", "city": ""})
         with pytest.raises(StepError):
             await runs.decide("old", SEND_BACK)

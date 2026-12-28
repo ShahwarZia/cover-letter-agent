@@ -213,6 +213,9 @@ class LetterSteps:
             "text": text,
             "written": _dumped(written),
             "paragraphs": _dumped([*written, *closing]),
+            # Those of the last letter. The check writes them for this one.
+            "problems": [],
+            "claims": [],
             "gaps": list(draft.gaps),
             "version": state["version"] + 1,
         }
