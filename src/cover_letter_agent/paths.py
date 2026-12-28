@@ -17,6 +17,16 @@ def letters_folder() -> Path:
     return data_folder() / "letters"
 
 
+def found_jobs_file() -> Path:
+    """The jobs of the last search."""
+    return data_folder() / "found-jobs.json"
+
+
+def known_jobs_file() -> Path:
+    """Which jobs you don't want, and when each job was found for the first time."""
+    return data_folder() / "known-jobs.json"
+
+
 def me_file() -> Path:
     """Your contact details and your facts."""
     return data_folder() / "me.toml"

@@ -822,7 +822,7 @@ def test_serve_runs_until_ctrl_c() -> None:
         [command, "serve", "--port", str(port)], stdout=PIPE, stderr=PIPE, text=True
     ) as server:
         try:
-            answer = _first_answer(f"http://127.0.0.1:{port}/jobs")
+            answer = _first_answer(f"http://127.0.0.1:{port}/jobs/{REF}")
             letters = httpx.get(f"http://127.0.0.1:{port}/letters", timeout=5.0)
             server.send_signal(signal.SIGINT)
             out, err = server.communicate(timeout=10)
@@ -832,7 +832,7 @@ def test_serve_runs_until_ctrl_c() -> None:
     assert server.returncode == 0
     assert answer.status_code == 409  # there is no profile, so nothing asks the BA
     assert out == ""
-    assert '"GET /jobs HTTP/1.1" 409' in err
+    assert f'"GET /jobs/{REF} HTTP/1.1" 409' in err
     assert f"WARNING:  {profile_file()}: no profile yet" in err
     # A waiting page asks for the letters all the time, so this has no line.
     assert letters.json() == []

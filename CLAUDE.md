@@ -31,7 +31,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
   uv run --project "$REPO" cover-letter draft REF
   ```
 - To try the API, use `serve --demo`. It never shows you my data, and it needs no network and no stand-in for the model.
-- Start `serve` without `--demo` only to try what the demo replaces, for example the real job board. Then it needs the same files and settings as `draft REF`. Each `GET /jobs` asks the job board for up to 4 searches and 30 ads, and each `POST /letters` for one ad.
+- Start `serve` without `--demo` only to try what the demo replaces, for example the real job board. Then it needs the same files and settings as `draft REF`. Each `POST /jobs/search` asks the job board for up to 4 searches and 100 ads, which takes about 7 seconds. Each `POST /letters` and each `GET /jobs/{ref}` asks for one ad. `GET /jobs` asks for nothing.
 - With or without `--demo`, always use `--port 8010`, and 8011 for the stand-in. My own server can run on 8000, with my real profile. The demo of the web app uses 8001, and there you would get the answers of its API and not of your code. Don't stop programs that you haven't started.
 
 ## The model
@@ -91,8 +91,12 @@ Status: the workflow runs from draft to export on the command line, with a real 
   - The web app asks this first. So it knows whether it can show the jobs, or which file I still have to make.
   - `broken` means that something is there, but it can't be used. Only the terminal says why, because the reason can hold a path.
   - It never asks the model. So with a wrong key, `model` is `ok` too.
-- `GET /jobs` searches with my saved profile, and `GET /jobs/{ref}` gives one job ad. A value in the request (`search_terms`, `where` or `radius_km`) counts only for this request. My saved profile never changes.
-- It is only an adapter: it reads the request, calls `find_jobs` or `job_ad` from job-match-mcp and returns the result. So the web app gets the same jobs as Claude, and nothing is built twice. If a route needs more than a few lines, something is wrong.
+- The jobs have four routes, see also "The saved jobs":
+  - `GET /jobs` gives the jobs of the last search. It never asks the job board, so it answers at once and needs no profile.
+  - `POST /jobs/search` searches and saves the jobs. A value in the request (`search_terms`, `where` or `radius_km`) counts only for this search, and the rest comes from my profile. My saved profile never changes.
+  - `POST /jobs/hidden` takes a job off the list or brings it back. The reference number is in the body, because some have a slash.
+  - `GET /jobs/{ref}` gives one job ad.
+- The routes are only an adapter: they read the request, call `find_jobs` or `job_ad` from job-match-mcp and return the result. So the web app gets the same jobs as Claude, and nothing is built twice. If a route needs more than a few lines, something is wrong.
 - Import only from `job_match_mcp.args`, `.find`, `.job`, `.limits` and `.results`. `.server` and `.board` load the MCP library, which this app doesn't need. The other modules only serve the MCP server.
 - It listens only on `127.0.0.1`, so nobody else in my network can reach it. It also refuses a request to any other host than `127.0.0.1` or `localhost`. Otherwise a website that I visit could point its own name to my PC and read my data (DNS rebinding).
 - No CORS, which would let a website in my browser read the answers. The server of the Nuxt app will pass the requests on, so the browser never calls this API directly.
@@ -100,7 +104,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
   - 404: there is no such ad, or it is gone. For a letter also: an unknown run, no PDF, or no such page.
   - 409: it isn't possible right now. I have no saved profile, it is damaged, or neither the profile nor the request has a city. For a letter also: a mistake in `me.toml`, missing settings for the model, an ad without a text, or a letter that can't take this decision now.
   - 422: a value in the request is wrong. FastAPI answers this itself, so here `detail` is a list. In the other errors it is a short text.
-  - 502: the job board gave no usable answer. If only a part of a search failed, the answer is a 200, and `counts` says how much is missing.
+  - 502: the job board gave no usable answer. If only a part of a search failed, the answer is a 200, and `counts` says how much is missing. But if a part failed and there is no job at all, it is a 502 too, and the saved list stays. Otherwise an empty list would replace it.
 - The text in `detail` never holds a path, a URL or a value from my profile or an ad. Only the terminal says which file and which field is wrong. So `MeError`, `SettingsError` and `ExportError` get a short text of their own, because theirs can hold a path. Any other exception is a bug: a 500 without a reason, and the terminal shows the traceback.
 - Each route names its errors in `responses=`. The web app makes its TypeScript types from the OpenAPI schema, so what isn't there doesn't exist for it.
 - Two traps:
@@ -108,6 +112,21 @@ Status: the workflow runs from draft to export on the command line, with a real 
   - `uvicorn.run()` starts its own event loop, so `serve` can't run inside the `asyncio.run()` of the other commands. After Ctrl+C it returns normally. If it can't start, for example because another program uses the port, it raises `SystemExit(3)`, and `serve` turns this into a 1.
 - After Ctrl+C, a running request has 5 more seconds (`STOP_TIMEOUT`), then it is cut off. After a second Ctrl+C, uvicorn cancels `lifespan` in `create_app` and doesn't end it normally. So what must always happen at the end belongs into an `async with` or a `finally`. In both cases the terminal shows a traceback with `CancelledError`. That is no bug.
 - Some reference numbers have a slash, so the route is `/jobs/{ref:path}`. It also takes the URL of every route below it. So a new route under `/jobs/` belongs above it.
+
+## The saved jobs
+- `FoundJobs` in `found_jobs.py` remembers the jobs in two JSON files next to `runs.db`. They are small and always read and written as a whole, so they are no tables:
+  - `found-jobs.json` holds the last search: when it was, what was searched, the counts and the jobs.
+  - `known-jobs.json` holds the jobs that I don't want, when each job was found for the first time, and when each search ran for the first time.
+- They are two files, because the form of a job and of the counts comes from job-match-mcp. An update can change it, and then `found-jobs.json` can't be read any more. That costs only a new search. So never put anything into it that a search can't bring back.
+- If `known-jobs.json` can't be read, it becomes `known-jobs.broken`, so that no save replaces my decisions. In both cases the app goes on, and only the terminal says why.
+- A new field in one of the two files needs a default, and no field is renamed. `UsedSearch.key` is saved too, so don't change its form: all searches would look like first ones.
+- Each file is written under another name first and then exchanged (`os.replace`). So a crash never leaves half a file.
+- A search reads up to 100 ads (`MAX_ADS`), because each ad is one request to the job board. The words share them: one word gets 100 results, four words get 25 each. `counts.more_on_board` says how many more the job board has. A job that two words find counts twice there.
+- `search.is_own` says if the search was another one than that of my profile on that day. The next day the web app repeats my own words, or else it takes what my profile says then. The API compares the two searches, because the form of the web app sends all its fields, also if I have changed none.
+- `is_new` means: found for the first time in the last 24 hours. After the first run of a search nothing is new, because its jobs are only new to the app and not to the job board:
+  - The same words and the same place are the same search, in any order and with any capital letters.
+  - A run in which a word got no answer doesn't count as the first one. Otherwise all jobs of that word would be new the next time.
+- A job that I don't want stays in the answer with `is_hidden`, so that a page can show it again.
 
 ## The letters in the API
 - The routes are thin too. The rules for a letter stay in `LetterRuns`, so they are the same as in the terminal:
@@ -151,7 +170,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `Sources` in `api/sources.py` says where the API gets everything from: `my_sources()` or `demo_sources()`. So no route asks whether this is the demo. Only `GET /setup` tells it to the web app.
 - Nothing may look as if a model were writing right now. So the web app says that the letters are recorded.
 - `RecordedWriter` waits 5 seconds before each letter, so that I can see each step on the page. After a send back it always gives the recorded shorter letter, whatever the comment says, and adds my typed sentences.
-- The saved runs and the PDFs are in a temporary folder, which is deleted at the end. Open it only in `lifespan`, never around `uvicorn.run()`: after a SIGTERM, uvicorn ends the program itself, so no code behind it runs.
+- The saved runs with the PDFs and the saved jobs are in two temporary folders, which are deleted at the end. So each demo starts without a search. Open them only in `lifespan`, never around `uvicorn.run()`: after a SIGTERM, uvicorn ends the program itself, so no code behind it runs.
 - Her job has an end ("Von 2021 bis 2026"). With "seit 2021", the "fünf Jahre" in the recorded letters would be wrong after a year, and the check would report it.
 - She isn't the person of the sample. That one belongs to the tests and has too few facts for six letters.
 
@@ -176,7 +195,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 
 ## Pinned on purpose
 - Python 3.14: everything is tested on 3.14, while uv 0.13 defaults to 3.15. Moving to 3.15 is a change of its own.
-- jobsuche-client, job-match-agent and job-match-mcp are pinned at tag `v0.1.0` via `[tool.uv.sources]`. Add them with `uv add "git+URL" --tag v0.1.0`, never with `@v0.1.0` in the URL: that fails with "conflicting URLs for package jobsuche-client", because job-match-agent pins it with `tag = "v0.1.0"`.
+- jobsuche-client and job-match-agent are pinned at tag `v0.1.0`, and job-match-mcp at `v0.2.0`, via `[tool.uv.sources]`. Only from `v0.2.0` on can a program read more than 30 ads. Add them with `uv add "git+URL" --tag v0.1.0`, never with `@v0.1.0` in the URL: that fails with "conflicting URLs for package jobsuche-client", because job-match-agent pins it with `tag = "v0.1.0"`.
 - job-match-agent v0.1.0 ships no `py.typed`, so a mypy override sets `follow_untyped_imports` for it: mypy still checks its code. Drop the override once a tag with `py.typed` is pinned.
 - langgraph 1.x (`>=1.3,<2`) and langgraph-checkpoint-sqlite 3.x (`>=3.2,<4`): checked on Python 3.14 with langgraph 1.3.6. LangGraph's PyPI page lists Python only up to 3.13; `tests/test_smoke.py` shows that it runs on 3.14. Call `ainvoke(..., version="v2")`: it returns a typed object with `.value` and `.interrupts`. Type the config as `RunnableConfig`, or mypy strict rejects the call.
 - typst 0.15 (`>=0.15,<0.16`): another version can lay out the letter in another way. So look at a PDF before you change the version.
@@ -221,17 +240,17 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - If I press Ctrl+C in the last milliseconds, after the review is saved and before the letter is printed, the run is `waiting`. Then `approve` exports a letter that I haven't seen.
 
 ## Privacy
-- Who gets what: the model gets the job ad, my facts with their places, my languages, the paragraphs of the last letter, and my comment or the problems that the check found. After a send back and its correction it also gets my typed facts. It never gets a problem about my own words. The export gets the approved letter, my contact details and my signature. The check gets my contact details too, because it counts the pages. The model sees only the number of pages. For `GET /jobs`, the BA gets my search terms, my city and the radius. The API gives these to the web app too, and also which of my skills an ad names and whether my languages are enough for it.
+- Who gets what: the model gets the job ad, my facts with their places, my languages, the paragraphs of the last letter, and my comment or the problems that the check found. After a send back and its correction it also gets my typed facts. It never gets a problem about my own words. The export gets the approved letter, my contact details and my signature. The check gets my contact details too, because it counts the pages. The model sees only the number of pages. For `POST /jobs/search`, the BA gets my search terms, my city and the radius. `found-jobs.json` and `known-jobs.json` hold these too, and never leave my PC. The API gives these to the web app too, and also which of my skills an ad names and whether my languages are enough for it.
 - The web app also gets my letters, each with its problems, all my facts, the typed ones, my name and address, and the PDF or the pictures of its pages, which hold my contact details, and after the export my signature. The pictures are sent with `Cache-Control: no-store`, so the browser doesn't keep them.
 - My signature goes only to the export, which reads the file itself. So it reaches the web app only inside the exported PDF and its pictures. No run saves it, and `.gitignore` keeps it out of git.
 - The model never gets my skills, because a letter may only claim what a fact shows. It also never gets my contact details or the rest of my profile (city, roles, education, search terms).
 - `send-back` refuses a letter or a comment that holds my contact details, because both would go to the model.
 - `LetterRequest` is all that a writer gets. `tests/test_runs.py` compares it as a whole, so a new field fails there until the test names it too.
 - Never put a real CV, profile, letter, signature or contact details into the repo.
-- Never open my real profile, my `me.toml` (contact details and facts), my signature, my letters or my saved runs.
+- Never open my real profile, my `me.toml` (contact details and facts), my signature, my letters, my saved runs or my saved jobs.
 - Never open `.env`, which holds my real API key, not with a shell command or a script either.
 - Tests, samples and the demo use fictional data only.
-- The demo never reads or writes my profile, my `me.toml`, my `.env`, my signature or my `runs.db`. A test breaks all of them, and the demo still works.
+- The demo never reads or writes my profile, my `me.toml`, my `.env`, my signature, my `runs.db` or my saved jobs. A test breaks all of them, and the demo still works.
 - An error never holds a value from `me.toml`, my API key, the BA's URL, the prompt or the model's answer. Raise it with `from None`, or a traceback shows them. The name of the PDF holds my name, so an error while writing it names only the folder.
 - Never turn on LangSmith tracing (`LANGSMITH_TRACING`, `LANGCHAIN_TRACING_V2`): it would send every run to LangSmith, with the letter, my facts and my contact details.
 - Saved runs are SQLite files. They hold the letters and a copy of all inputs: the job ad, my whole profile, my facts and my contact details. `.gitignore` keeps them out of git with `*.db*`, which also covers `runs.db-wal` and `runs.db-shm`.
@@ -266,23 +285,24 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `workflow/runs.py`: `open_runs` and `LetterRuns` (`create`, `start`, `get`, `facts`, `pages`, `decide`, `retry`, `discard`, `all`, `pending`), the only way to the saved runs. It doesn't know which model writes, where my signature and my other files are, or where its events go: `open_runs` takes a function for each of the four.
 - `events.py`: what happens while a letter is written, as data and not as text. The terminal prints a line for each event, and the web app shows the last one.
 - `my_runs.py`: `open_my_runs`, which opens the saved runs with my files, my signature and the writer (the fake one only for the sample). The terminal and the API both use it. `my_writer` is the writer with the model from my settings, which `demo/record.py` needs too.
+- `found_jobs.py`: `FoundJobs`, which saves the jobs of the last search and what is known about them, and `JobList`, the answer for the web app. `UsedSearch` is the search that was really used, for the search fields of the web app.
 - `demo/files.py`: where the files of the demo are: `jobs/` (one ad per file, as the BA sends it), `me.toml`, `profile.json`, `signature.png` and `letters.json`
 - `demo/board.py`: `DemoBoard`, the job board of the demo, which searches in `jobs/`
 - `demo/letters.py`: `RecordedLetters` (what one job has: the first letter, its correction and the shorter one), `load_letters`, `save_letters`, and `NoLettersError` if a job has none
 - `demo/writer.py`: `RecordedWriter`, the writer of the demo
-- `demo/runs.py`: `open_demo_runs`, which opens the saved runs in a temporary folder
+- `demo/runs.py`: `open_demo_runs` and `open_demo_found_jobs`, which open the saved runs and the saved jobs in temporary folders
 - `demo/record.py`: `record`, which lets a model write the letters of the demo
 - `api/sources.py`: `Sources`, `my_sources` and `demo_sources`, see "The demo"
 - `api/app.py`: `create_app`, which puts the API together and refuses other hosts. It takes the `Sources`, so that tests can replace a part of them.
 - `api/setup.py`: the route `GET /setup`
-- `api/jobs.py`: the two routes for jobs, and `JobList` and `UsedSearch`, the answer of the first one. `UsedSearch` is the search that was really used, for the search fields of the web app.
+- `api/jobs.py`: the four routes for jobs, and what they take: `NewSearch` and `HiddenJob`
 - `api/letters.py`: the routes for letters
 - `api/desk.py`: `Desk`, which puts the saved runs and the queue together, and what the web app gets from it: `LetterSummary`, `LetterDetails` and the states
 - `api/queue.py`: `LetterQueue`, which writes the letters in the background, and `open_queue`
 - `api/board.py`: `open_ba`, which opens the real job board, and `SafeBoard`
 - `api/errors.py`: `Problem` (the form of an error), `add_error_handlers`, which turns the expected errors into answers, and `why_it_failed`, the reason of a failed letter as the web app may show it
 - `api/server.py`: `serve`, which runs the API with the web server uvicorn. It sends uvicorn's line for each request to stderr, except for the requests of a waiting page.
-- `paths.py`: the data folder with `runs.db`, `letters/`, `me.toml` and `signature.png`, and the `profile.json` of job-match-mcp
+- `paths.py`: the data folder with `runs.db`, `letters/`, `found-jobs.json`, `known-jobs.json`, `me.toml` and `signature.png`, and the `profile.json` of job-match-mcp
 - `arguments.py`: `parse_args`, which reads the command line, and one `...Args` class per kind of command
 - `output.py`: what the commands print, also the line for each event
 - `cli.py`: runs the commands and turns errors into exit codes

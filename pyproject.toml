@@ -1,6 +1,6 @@
 [project]
 name = "cover-letter-agent"
-version = "0.1.0"
+version = "0.2.0"
 description = "Drafts cover letters for BA Jobsuche ads from your own facts and exports nothing without your approval"
 readme = "README.md"
 license = "MIT"
@@ -34,7 +34,7 @@ build-backend = "uv_build"
 [tool.uv.sources]
 jobsuche-client = { git = "https://github.com/ShahwarZia/jobsuche-client", tag = "v0.1.0" }
 job-match-agent = { git = "https://github.com/ShahwarZia/job-match-agent", tag = "v0.1.0" }
-job-match-mcp = { git = "https://github.com/ShahwarZia/job-match-mcp", tag = "v0.1.0" }
+job-match-mcp = { git = "https://github.com/ShahwarZia/job-match-mcp", tag = "v0.2.0" }
 
 [dependency-groups]
 dev = [

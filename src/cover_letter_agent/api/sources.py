@@ -12,16 +12,24 @@ from cover_letter_agent.api.board import OpenBoard, open_ba
 from cover_letter_agent.demo.board import DemoBoard
 from cover_letter_agent.demo.files import LETTERS_FILE, ME_FILE, PROFILE_FILE
 from cover_letter_agent.demo.letters import NoLettersError, load_letters
-from cover_letter_agent.demo.runs import open_demo_runs
+from cover_letter_agent.demo.runs import open_demo_found_jobs, open_demo_runs
 from cover_letter_agent.demo.writer import RecordedWriter
 from cover_letter_agent.events import Report
+from cover_letter_agent.found_jobs import FoundJobs
 from cover_letter_agent.llm.settings import load_settings
 from cover_letter_agent.my_runs import open_my_runs
-from cover_letter_agent.paths import me_file, profile_file
+from cover_letter_agent.paths import (
+    found_jobs_file,
+    known_jobs_file,
+    me_file,
+    profile_file,
+)
 from cover_letter_agent.workflow.runs import LetterRuns
 
 # Opens the saved runs and closes them again.
 type OpenRuns = Callable[[Report], AbstractAsyncContextManager[LetterRuns]]
+# Only the demo has something to close: it deletes its folder.
+type OpenFoundJobs = Callable[[], AbstractAsyncContextManager[FoundJobs]]
 
 
 @dataclass(frozen=True)
@@ -33,6 +41,7 @@ class Sources:
     me_file: Path
     check_model: Callable[[], object]  # raises SettingsError if no letter can start
     open_runs: OpenRuns  # it also knows who writes the letters
+    open_found_jobs: OpenFoundJobs
 
 
 def my_sources() -> Sources:
@@ -43,6 +52,9 @@ def my_sources() -> Sources:
         me_file=me_file(),
         check_model=load_settings,
         open_runs=open_my_runs,
+        open_found_jobs=lambda: nullcontext(
+            FoundJobs(found_jobs_file(), known_jobs_file())
+        ),
     )
 
 
@@ -61,4 +73,5 @@ def demo_sources() -> Sources:
         open_runs=lambda report: open_demo_runs(
             lambda job: RecordedWriter(letters[job.ref]), report
         ),
+        open_found_jobs=open_demo_found_jobs,
     )

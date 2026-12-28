@@ -9,6 +9,7 @@ import httpx
 import pytest
 from ba import REF, FakeBA, local_client
 from fastapi.testclient import TestClient
+from httpx2 import Response  # the answers of TestClient
 from job_match_agent.board import JobBoard
 from jobsuche_client import JobsucheClient
 
@@ -33,7 +34,7 @@ def test_one_job_board_is_open_as_long_as_the_server_runs() -> None:
 
     with local_client(create_app(replace(my_sources(), open_board=open_board))) as api:
         for _ in range(2):
-            assert api.get("/jobs").status_code == 200
+            assert api.post("/jobs/search", json={}).status_code == 200
         assert log == ["opened"]
     assert log == ["opened", "closed"]
 
@@ -41,7 +42,10 @@ def test_one_job_board_is_open_as_long_as_the_server_runs() -> None:
 def test_by_default_it_asks_the_ba_with_my_saved_profile(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The profile is read at each request, and never changed."""
+    """The profile is read at each search, and never changed."""
+
+    def search(where: str | None = None) -> Response:
+        return api.post("/jobs/search", json={"where": where})
 
     def client(*, timeout: float, max_retries: int) -> JobsucheClient:
         assert (timeout, max_retries) == (10.0, 1)
@@ -50,17 +54,17 @@ def test_by_default_it_asks_the_ba_with_my_saved_profile(
     monkeypatch.setattr("cover_letter_agent.api.board.JobsucheClient", client)
     file = profile_file()
     with local_client(create_app(my_sources())) as api:
-        missing = api.get("/jobs")
+        missing = search()
 
         file.parent.mkdir()
         (SAMPLES / "profile.json").copy(file)
         saved = file.read_bytes()
-        assert api.get("/jobs?where=Ulm").json()["search"]["where"] == "Ulm"
-        assert api.get("/jobs").json()["search"]["where"] == "Berlin"
+        assert search("Ulm").json()["search"]["where"] == "Ulm"
+        assert search().json()["search"]["where"] == "Berlin"
         assert file.read_bytes() == saved
 
         file.write_bytes(saved.replace(b'"radius_km": 25', b'"radius_km": 250'))
-        damaged = api.get("/jobs")
+        damaged = search()
 
     for answer in (missing, damaged):
         assert answer.status_code == 409
@@ -133,7 +137,9 @@ def test_no_website_may_read_an_answer() -> None:
     ("method", "path", "errors"),
     [
         ("get", "/setup", []),
-        ("get", "/jobs", ["409", "502"]),
+        ("get", "/jobs", []),
+        ("post", "/jobs/search", ["409", "502"]),
+        ("post", "/jobs/hidden", []),
         ("get", "/jobs/{ref}", ["404", "409", "502"]),
         ("post", "/letters", ["404", "409", "502"]),
         ("get", "/letters", []),
