@@ -66,6 +66,34 @@ def letter_pictures(letter: WholeLetter, *, signed: bool) -> list[bytes]:
     return pictures if isinstance(pictures, list) else [cast(bytes, pictures)]
 
 
+# Typst can put a page of a PDF into a document, like any other picture.
+_ONE_PAGE = b"""#set page(width: 210mm, height: 297mm, margin: 0mm)
+#image(sys.inputs.file, page: int(sys.inputs.page), width: 100%)"""
+
+
+def pdf_picture(pdf: Path, number: int) -> bytes | None:
+    """A page of a finished PDF as a picture (SVG): exactly what is in the file.
+
+    None if the PDF has no such page. Raises ``ExportError`` if it can't be read.
+    """
+    if number < 1:
+        return None
+    try:
+        return _page(pdf, number)
+    except typst.TypstError as exc:
+        # Typst has no number of the pages. If the first one works, the file is fine.
+        if number > 1 and pdf_picture(pdf, 1) is not None:
+            return None
+        raise ExportError(f"{pdf}: can't be shown: {exc}") from exc
+
+
+def _page(pdf: Path, number: int) -> bytes:
+    compiler = typst.Compiler(
+        root=pdf.parent, sys_inputs={"file": pdf.name, "page": str(number)}
+    )
+    return cast(bytes, compiler.compile(_ONE_PAGE, format="svg"))
+
+
 def count_pages(letter: WholeLetter) -> int:
     """How many pages the PDF needs with a signature. Raises ``ExportError``.
 

@@ -342,11 +342,29 @@ async def test_each_page_is_a_picture_until_the_letter_is_exported(
     assert await statuses() == [404, 200, 200, 404]
     assert await _picture(api, run_id, 1) != await _picture(api, run_id, 2)
 
+    before = await _picture(api, run_id, 2)
     answer = await _decide(api, run_id, 2, "approve")
-    assert answer.json()["pages"] == 0  # now there is the PDF
-    assert await statuses() == [404, 404, 404, 404]
-    missing = await api.get(f"/letters/{run_id}/pages/1")
+    assert answer.json()["pages"] == 2
+    assert await statuses() == [404, 200, 200, 404]
+    # Now it is the page of the PDF, and no new layout of the text.
+    assert await _picture(api, run_id, 2) != before
+    missing = await api.get(f"/letters/{run_id}/pages/3")
     assert missing.json() == {"detail": "this letter has no such page"}
+
+    [pdf] = (data_folder() / "letters" / run_id).iterdir()
+    pdf.write_bytes(b"not a PDF")
+    for number in (1, 2):
+        broken = await api.get(f"/letters/{run_id}/pages/{number}")
+        assert broken.status_code == 409
+        assert broken.json() == {
+            "detail": "the PDF can't be made, the terminal says why"
+        }
+    pdf.unlink()
+    for url in (f"/letters/{run_id}/pages/1", f"/letters/{run_id}/file"):
+        gone = await api.get(url)
+        assert gone.status_code == 404
+        assert gone.json() == {"detail": "there is no PDF of this letter"}
+    assert (await api.get(f"/letters/{run_id}")).json()["pages"] == 2
 
 
 async def test_a_picture_has_my_contact_details_as_they_are_now(

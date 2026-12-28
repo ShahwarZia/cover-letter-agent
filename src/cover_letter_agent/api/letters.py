@@ -140,10 +140,11 @@ async def get_file(run_id: str, desk: MyDesk) -> FileResponse:
     },
 )
 async def get_page(run_id: str, number: int, desk: MyDesk) -> Response:
-    """A page of the finished letter as a picture, to look at before you approve it.
+    """A page of the finished letter as a picture.
 
-    It has your contact details as they are now, but never your signature: its space
-    stays empty. After the export there are no pictures any more, only the PDF.
+    Before the approval it has your contact details as they are now, but never your
+    signature: its space stays empty. After the export it is the page of the PDF, so it
+    shows exactly what you send, also your signature.
     """
     picture = await desk.page(run_id, number)
     # no-store: the browser must not keep a picture with your contact details.

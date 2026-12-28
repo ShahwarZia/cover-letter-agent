@@ -15,7 +15,7 @@ from cover_letter_agent.api.errors import (
     why_it_failed,
 )
 from cover_letter_agent.api.queue import LetterQueue, Queued, Writing
-from cover_letter_agent.export.pdf import ExportError
+from cover_letter_agent.export.pdf import ExportError, pdf_picture
 from cover_letter_agent.heading import short_title
 from cover_letter_agent.inputs.load import Inputs
 from cover_letter_agent.inputs.me import Contact
@@ -126,7 +126,7 @@ class LetterDetails(LetterSummary):
     problems: tuple[str, ...]  # those of the whole letter, for example two pages
     left_out: tuple[str, ...]  # your sentences that the writer has left out
     # How many pictures of the finished letter there are. 0 as long as there is no
-    # letter, and after the export, because then there is the PDF.
+    # letter.
     pages: int
 
 
@@ -226,22 +226,25 @@ class Desk:
     async def file(self, run_id: str) -> Path:
         """The PDF. Raises ``UnknownRunError`` or ``NoFileError``."""
         async with self._lock:
-            path = Path((await self._runs.get(run_id)).path)
-            # Before the export the path is empty. Python takes that as the folder in
-            # which the server runs, so it is no file either.
-            if not path.is_file():
-                raise NoFileError
-            return path
+            return _existing((await self._runs.get(run_id)).path)
 
     async def page(self, run_id: str, number: int) -> bytes:
-        """One page of the finished letter as a picture (SVG), before you approve it.
+        """One page of the finished letter as a picture (SVG).
 
-        Raises ``UnknownRunError`` or ``NoPageError``. If an approval would fail because
-        of one of your files, it raises ``ProfileError``, ``MeError`` or
-        ``ExportError``.
+        Before the approval it is what an approval would export now, without your
+        signature. After it, it is the page of the saved PDF.
+
+        Raises ``UnknownRunError``, ``NoPageError`` or ``NoFileError`` if the PDF is
+        gone. If an approval would fail because of one of your files, it raises
+        ``ProfileError``, ``MeError`` or ``ExportError``.
         """
         async with self._lock:
             letter = await self._runs.get(run_id)
+            if letter.path:
+                picture = pdf_picture(_existing(letter.path), number)
+                if picture is None:
+                    raise NoPageError
+                return picture
             pages = await self._runs.pages(letter, fresh=True)
             if not 1 <= number <= len(pages):
                 raise NoPageError
@@ -298,6 +301,18 @@ class Desk:
                 reason=self._queue.reasons.get(letter.run_id),
             )
         return _IDLE[letter.status]
+
+
+def _existing(pdf: str) -> Path:
+    """Raises ``NoFileError``.
+
+    Before the export the path is empty. Python takes that as the folder in which the
+    server runs, so it is no file either.
+    """
+    path = Path(pdf)
+    if not path.is_file():
+        raise NoFileError
+    return path
 
 
 def _job(letter: Letter) -> LetterJob | None:

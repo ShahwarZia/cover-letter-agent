@@ -1,11 +1,13 @@
 """The demo, asked over HTTP as the web app does it."""
 
 import time
+from io import BytesIO
 from pathlib import Path
 
 import pytest
 from ba import local_client
 from fastapi.testclient import TestClient
+from pypdf import PdfReader
 
 from cover_letter_agent.api.app import create_app
 from cover_letter_agent.api.sources import demo_sources
@@ -59,6 +61,15 @@ def test_the_recorded_letters_have_no_problem(ref: str) -> None:
     with local_client(create_app(demo_sources())) as api:
         first, shorter = _from_the_click_to_the_pdf(api, ref)
     assert len(shorter) < len(first)
+
+
+@pytest.mark.usefixtures("demo_letters")
+def test_an_approved_letter_of_the_demo_has_her_signature() -> None:
+    with local_client(create_app(demo_sources())) as api:
+        _from_the_click_to_the_pdf(api, REFS[0])
+        [letter] = api.get("/letters").json()
+        file = api.get(f"/letters/{letter['run_id']}/file").content
+    assert len(PdfReader(BytesIO(file)).pages[0].images) == 1
 
 
 @pytest.mark.usefixtures("demo_letters")

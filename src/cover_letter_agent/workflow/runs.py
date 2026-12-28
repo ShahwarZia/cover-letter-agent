@@ -332,8 +332,8 @@ class LetterRuns:
         """What an approval would export now, as one picture (SVG) for each page.
 
         Without your signature: only its space is there. There are no pictures before
-        the first text, and none after the export. They would have today's date then,
-        and there is the PDF.
+        the first text. After the export they only tell how many pages there are: they
+        have today's date, so show the PDF then.
 
         With ``fresh`` your files are loaded again, as an approval does it. Otherwise
         the contact details are the ones in the run, so a mistake in ``me.toml`` or in
@@ -342,7 +342,7 @@ class LetterRuns:
         Raises ``UnknownRunError``, ``ExportError`` if the signature can't be used, and
         with ``fresh`` the errors of ``refresh``.
         """
-        if not letter.takes_decision:
+        if not letter.text:
             return []
         inputs = await self._saved_inputs(letter.run_id)
         if fresh:
