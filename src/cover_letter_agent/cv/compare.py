@@ -10,8 +10,7 @@ from job_match_agent.text import normalize
 from pydantic import BaseModel
 
 from cover_letter_agent.cv.career import shows
-from cover_letter_agent.interview.career import Career, Station
-from cover_letter_agent.interview.times import start_year
+from cover_letter_agent.interview.career import Career, Station, same_station
 
 
 class Entries(BaseModel):
@@ -96,11 +95,11 @@ def gone_stations(saved: Career, new: Career, cv_text: str) -> tuple[Station, ..
     If the same job is there in a new form, its old form is gone. Any other station is
     only gone if the CV doesn't show it either.
     """
-    changed = {_same_station(station) for station in new_stations(saved, new)}
+    changed = {same_station(station) for station in new_stations(saved, new)}
     return tuple(
         station
         for station in _missing(saved.stations, new.stations, _station)
-        if _same_station(station) in changed or not shows(cv_text, station)
+        if same_station(station) in changed or not shows(cv_text, station)
     )
 
 
@@ -125,11 +124,6 @@ def _station(station: Station) -> Hashable:
     # The lines as one text, because a model divides the same text in another way.
     values = (station.title, station.place, station.time, " ".join(station.lines))
     return station.kind, *map(normalize, values)
-
-
-def _same_station(station: Station) -> Hashable:
-    """Without the place: a CV writes the same company with and without its city."""
-    return normalize(station.title), start_year(station.time)
 
 
 def _language(entry: Language) -> Hashable:

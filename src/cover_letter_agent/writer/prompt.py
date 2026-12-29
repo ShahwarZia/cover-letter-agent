@@ -97,7 +97,7 @@ def _by_place(request: LetterRequest) -> str:
         if fact_id == LANGUAGES_ID:
             heading = "Languages"
         else:
-            heading = _heading(request.places.get(fact_id))
+            heading = place_heading(request.places.get(fact_id))
         groups.setdefault(heading, []).append(f"{fact_id}: {fact}")
     for fact_id, sentence in request.typed.items():
         # prompt.md names this heading
@@ -109,7 +109,7 @@ def _by_place(request: LetterRequest) -> str:
     )
 
 
-def _heading(place: Place | None) -> str:
+def place_heading(place: Place | None) -> str:
     if place is None:
         return "Place not known"
     if place.kind == "work":

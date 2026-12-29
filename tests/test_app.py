@@ -148,6 +148,8 @@ def test_no_website_may_read_an_answer() -> None:
         ("put", "/contact", ["409", "500"]),
         ("get", "/career", ["409"]),
         ("put", "/career", ["500"]),
+        ("get", "/interview", []),
+        ("post", "/interview", ["409", "500", "502"]),
         ("get", "/jobs", []),
         ("post", "/jobs/search", ["409", "502"]),
         ("post", "/jobs/hidden", []),

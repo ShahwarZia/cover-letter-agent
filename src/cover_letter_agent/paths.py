@@ -48,6 +48,11 @@ def career_file() -> Path:
     return data_folder() / "career.json"
 
 
+def interview_file() -> Path:
+    """The questions about your career, and what you have typed as answers."""
+    return data_folder() / "interview.json"
+
+
 @dataclass(frozen=True)
 class Files:
     """The files that the web app reads and changes: yours, or the copies of the demo.
@@ -58,10 +63,16 @@ class Files:
     profile: Path
     me: Path
     career: Path
+    interview: Path
 
 
 def my_files() -> Files:
-    return Files(profile=profile_file(), me=me_file(), career=career_file())
+    return Files(
+        profile=profile_file(),
+        me=me_file(),
+        career=career_file(),
+        interview=interview_file(),
+    )
 
 
 def _data_home() -> Path:

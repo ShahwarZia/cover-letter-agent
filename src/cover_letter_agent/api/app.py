@@ -6,10 +6,19 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
-from cover_letter_agent.api import career, contact, jobs, letters, profile, setup
+from cover_letter_agent.api import (
+    career,
+    contact,
+    interview,
+    jobs,
+    letters,
+    profile,
+    setup,
+)
 from cover_letter_agent.api.board import SafeBoard
 from cover_letter_agent.api.desk import Desk
 from cover_letter_agent.api.errors import add_error_handlers
+from cover_letter_agent.api.interview import ModelAtWork
 from cover_letter_agent.api.queue import open_queue
 from cover_letter_agent.api.sources import Sources
 from cover_letter_agent.events import Event
@@ -44,6 +53,7 @@ def create_app(sources: Sources) -> FastAPI:
             app.state.files = files
             app.state.found_jobs = found_jobs
             app.state.desk = Desk(runs, queue)
+            app.state.model_at_work = ModelAtWork()
             yield
 
     app = FastAPI(title="cover-letter-agent", lifespan=lifespan)
@@ -55,6 +65,7 @@ def create_app(sources: Sources) -> FastAPI:
     app.include_router(contact.router)
     app.include_router(profile.router)
     app.include_router(career.router)
+    app.include_router(interview.router)
     app.include_router(jobs.router)
     app.include_router(letters.router)
     add_error_handlers(app)

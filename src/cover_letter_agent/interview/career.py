@@ -7,9 +7,11 @@ profile too and refuses a field that it doesn't know.
 from pathlib import Path
 from typing import Annotated, Literal
 
+from job_match_agent.text import normalize
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from cover_letter_agent.files import read_or_put_aside, write_json
+from cover_letter_agent.interview.times import start_year
 
 MAX_STATIONS = 20
 MAX_LINES = 8
@@ -39,6 +41,14 @@ class Career(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     stations: tuple[Station, ...] = Field(max_length=MAX_STATIONS)
+
+
+def same_station(station: Station) -> tuple[str, int | None]:
+    """Equal for a job that has only another end or other lines in a new CV.
+
+    Without the place: a CV writes the same company with and without its city.
+    """
+    return normalize(station.title), start_year(station.time)
 
 
 def load_career(file: Path) -> Career | None:

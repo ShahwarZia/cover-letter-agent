@@ -188,7 +188,12 @@ def load_me(file: Path) -> Me:
 
 
 def load_facts(file: Path) -> Facts:
-    """Like ``load_me``, but having no facts yet is no error. Raises ``MeError``."""
+    """Like ``load_me``, but having no file or no facts yet is no error.
+
+    Raises ``MeError`` if there is a mistake in the file.
+    """
+    if not file.exists():
+        return Facts({}, {})
     try:
         me = load_me(file)
     except NoFactsError:

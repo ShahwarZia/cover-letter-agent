@@ -52,4 +52,5 @@ async def open_demo_files() -> AsyncGenerator[Files]:
             profile=PROFILE_FILE.copy_into(folder),
             me=ME_FILE.copy_into(folder),
             career=Path(folder) / "career.json",
+            interview=Path(folder) / "interview.json",
         )

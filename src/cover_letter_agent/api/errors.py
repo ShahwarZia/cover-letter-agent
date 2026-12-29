@@ -92,6 +92,13 @@ class NoCareerError(Exception):
         super().__init__("there is no career yet, make one from your CV first")
 
 
+class BusyError(Exception):
+    """The model is already writing what this request asks for."""
+
+    def __init__(self) -> None:
+        super().__init__("the model is still working on this")
+
+
 def add_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(RequestValidationError)
     async def wrong_value(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -206,6 +213,7 @@ def add_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(BeingWrittenError)
     @app.exception_handler(ContactDetailsError)
     @app.exception_handler(CvProblemError)
+    @app.exception_handler(BusyError)
     @app.exception_handler(NoCareerError)
     @app.exception_handler(NoDecisionError)
     @app.exception_handler(NoNameError)

@@ -1,7 +1,7 @@
 """For the tests of the profile and the interview: a model that answers at once."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from job_match_agent.llm.chat import (
     AssistantMessage,
@@ -49,7 +49,10 @@ class FakeReader:
             "languages": [{"language": "Englisch", "level": "C2"}],
         }
         self.career: dict[str, object] = {"stations": [JOB, STUDIES]}
+        self.questions: dict[str, object] = {"stations": []}
         self.asked: list[str] = []  # all that each request has told the model
+        # What happens while the model is writing.
+        self.meanwhile: Callable[[], None] = lambda: None
 
     async def chat(
         self,
@@ -59,11 +62,14 @@ class FakeReader:
     ) -> ChatResult:
         asked = "\n".join(message.content for message in messages)
         self.asked.append(asked)
-        is_career = "write down the career" in asked
+        self.meanwhile()
+        answer = self.profile
+        if "write down the career" in asked:
+            answer = self.career
+        elif "like a good interviewer" in asked:
+            answer = self.questions
         return ChatResult(
-            message=AssistantMessage(
-                content=json.dumps(self.career if is_career else self.profile)
-            ),
+            message=AssistantMessage(content=json.dumps(answer)),
             done_reason="stop",
             prompt_tokens=0,
             cached_prompt_tokens=0,
