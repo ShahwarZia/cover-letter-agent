@@ -137,7 +137,9 @@ def test_no_website_may_read_an_answer() -> None:
     ("method", "path", "errors"),
     [
         ("get", "/setup", []),
+        ("get", "/profile", ["409"]),
         ("post", "/profile/cv", ["409"]),
+        ("post", "/profile/draft", ["409", "502"]),
         ("get", "/jobs", []),
         ("post", "/jobs/search", ["409", "502"]),
         ("post", "/jobs/hidden", []),

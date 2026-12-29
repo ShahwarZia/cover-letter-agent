@@ -1,21 +1,32 @@
 """The profile from a CV, asked over HTTP as the web app does it."""
 
-from collections.abc import Iterator
+import json
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
+from functools import partial
 from io import BytesIO
 from pathlib import Path
 
+import httpx
 import pytest
 import typst
 from ba import FakeBA, local_client
 from fastapi.testclient import TestClient
 from httpx2 import Response  # the answers of TestClient
 from job_match_agent.cv import MAX_CV_BYTES
+from job_match_agent.llm.chat import (
+    AssistantMessage,
+    ChatResult,
+    JsonObject,
+    Message,
+    ToolSpec,
+)
 from pypdf import PdfWriter
 
 from cover_letter_agent.api.app import create_app
-from cover_letter_agent.api.sources import my_sources
-from cover_letter_agent.paths import me_file
+from cover_letter_agent.api.sources import demo_sources, my_sources
+from cover_letter_agent.llm.client import OpenAIChat
+from cover_letter_agent.paths import me_file, profile_file
 
 # The person of the sample.
 CV = "Mara Beispiel 🎨\n030 23125001\n\nVue 3, TypeScript"
@@ -29,10 +40,50 @@ PIECES = [
 ]
 
 
+class FakeReader:
+    """A model that has read the CV. Change ``answer`` to get another profile."""
+
+    def __init__(self) -> None:
+        self.answer: dict[str, object] = {
+            "search_terms": ["Webentwickler"],
+            "city": "Hamburg",  # of the employer
+            "skills": ["Vue 3", "Rust", "Docker"],
+            "roles": [
+                {"title": "Softwareentwicklerin", "start_year": 2022, "end_year": 2026}
+            ],
+            "education": [],
+            "languages": [{"language": "Englisch", "level": "C2"}],
+        }
+        self.asked: list[str] = []  # all that each request has told the model
+
+    async def chat(
+        self,
+        messages: Sequence[Message],
+        tools: Sequence[ToolSpec] = (),
+        response_format: JsonObject | None = None,
+    ) -> ChatResult:
+        self.asked.append("\n".join(message.content for message in messages))
+        return ChatResult(
+            message=AssistantMessage(content=json.dumps(self.answer)),
+            done_reason="stop",
+            prompt_tokens=0,
+            cached_prompt_tokens=0,
+            output_tokens=0,
+            duration_s=0.0,
+        )
+
+
 @pytest.fixture
-def api() -> Iterator[TestClient]:
-    app = create_app(replace(my_sources(), open_board=FakeBA().open))
-    with local_client(app) as client:
+def reader() -> FakeReader:
+    return FakeReader()
+
+
+@pytest.fixture
+def api(reader: FakeReader) -> Iterator[TestClient]:
+    sources = replace(
+        my_sources(), open_board=FakeBA().open, pick_reader=lambda: reader
+    )
+    with local_client(create_app(sources)) as client:
         yield client
 
 
@@ -128,3 +179,177 @@ def test_nothing_of_the_cv_is_left(
     for data in (CV.encode(), long_cv, b""):
         _upload(api, data, name="Mara Beispiel")
     assert sorted(tmp_path.rglob("*")) == before
+
+
+# What is left of the CV of the sample person after the first step.
+VISIBLE = """\
+2022 – 2026 Softwareentwicklerin, Muster Web GmbH, Hamburg
+Vue 3, Rust, TypeScript, PostgreSQL, Git
+B.Sc. Medieninformatik
+Deutsch: Muttersprache, Englisch: C2"""
+
+
+def _draft(api: TestClient, text: str = VISIBLE) -> Response:
+    return api.post("/profile/draft", json={"text": text})
+
+
+@pytest.mark.usefixtures("sample_files")
+def test_my_saved_profile_stays_and_i_see_what_has_changed(
+    api: TestClient, reader: FakeReader
+) -> None:
+    before = profile_file().read_bytes()
+    saved = api.get("/profile").json()
+    assert saved == json.loads(before)
+
+    answer = _draft(api)
+    assert answer.status_code == 200
+    assert answer.json() == {
+        "profile": saved,
+        "new": {
+            "search_terms": ["Webentwickler"],
+            "skills": ["Rust"],
+            "roles": [
+                {"title": "Softwareentwicklerin", "start_year": 2022, "end_year": 2026}
+            ],
+            "education": [],
+            "languages": [{"language": "Englisch", "level": "C2"}],
+        },
+        "gone": {
+            "search_terms": [],
+            "skills": ["Node.js"],
+            "roles": [
+                {"title": "Softwareentwicklerin", "start_year": 2022, "end_year": 2025}
+            ],
+            "education": [],
+            "languages": [{"language": "Englisch", "level": "C1"}],
+        },
+        "left_out": [{"field": "skills", "value": "Docker", "reason": "not in the CV"}],
+    }
+    assert profile_file().read_bytes() == before  # it saves nothing
+    [asked] = reader.asked
+    assert f"<cv>\n{VISIBLE}\n</cv>" in asked
+    assert "Mara" not in asked  # it gets nothing else about me
+
+
+def test_without_a_saved_profile_i_start_with_the_new_one(
+    api: TestClient, reader: FakeReader
+) -> None:
+    assert api.get("/profile").status_code == 409
+    reader.answer["city"] = "Bremen"  # not in the CV, but I don't have to know that
+    empty: dict[str, list[object]] = {
+        "search_terms": [],
+        "skills": [],
+        "roles": [],
+        "education": [],
+        "languages": [],
+    }
+    answer = _draft(api).json()
+    assert answer["profile"] == {
+        "version": 1,
+        "search_terms": ["Webentwickler"],
+        "city": None,  # I have no me.toml yet
+        "radius_km": 25,
+        "skills": ["Vue 3", "Rust"],
+        "roles": [
+            {"title": "Softwareentwicklerin", "start_year": 2022, "end_year": 2026}
+        ],
+        "education": [],
+        "languages": [{"language": "Englisch", "level": "C2"}],
+    }
+    assert (answer["new"], answer["gone"]) == (empty, empty)
+    assert [entry["value"] for entry in answer["left_out"]] == ["Docker"]
+    assert not profile_file().exists()
+
+
+@pytest.mark.usefixtures("sample_files")
+@pytest.mark.parametrize(
+    ("line", "city"),
+    [
+        ("10115 Berlin", "Berlin"),
+        ("D-61348 Bad Homburg", "Bad Homburg"),
+        ("1010 Wien", "Wien"),
+        ("Berlin", "Berlin"),
+        ("10115", None),
+    ],
+)
+def test_the_city_comes_from_my_me_toml(
+    api: TestClient, line: str, city: str | None
+) -> None:
+    profile_file().unlink()
+    text = me_file().read_text("utf-8")
+    me_file().write_text(text.replace("10115 Berlin", line), "utf-8")
+    assert _draft(api).json()["profile"]["city"] == city
+
+
+@pytest.mark.usefixtures("sample_files")
+def test_a_damaged_profile_costs_no_request(
+    api: TestClient, reader: FakeReader
+) -> None:
+    profile_file().write_text("broken")
+    answer = _draft(api)
+    assert answer.status_code == 409
+    assert answer.json()["detail"].startswith("there is no profile that can be used")
+    assert reader.asked == []
+
+
+NO_ANSWER = {"detail": "the model gave no usable answer, the terminal says why"}
+
+
+def test_an_answer_that_is_no_profile(
+    api: TestClient, reader: FakeReader, caplog: pytest.LogCaptureFixture
+) -> None:
+    """My saved profile is fine, so the 409 for it would be wrong."""
+    reader.answer = {"search_terms": "Geheim"}
+    answer = _draft(api)
+    assert (answer.status_code, answer.json()) == (502, NO_ANSWER)
+    [message] = caplog.messages
+    assert message.startswith("The model's profile is not valid: search_terms: ")
+    assert "Geheim" not in message
+
+
+@pytest.mark.usefixtures("sample_files")
+def test_by_default_the_model_in_my_settings_reads_it(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    asked: list[httpx.Request] = []
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        return httpx.Response(401)
+
+    model = partial(OpenAIChat, transport=httpx.MockTransport(refuse))
+    monkeypatch.setattr("cover_letter_agent.my_runs.OpenAIChat", model)
+    with local_client(create_app(my_sources())) as api:
+        answer = _draft(api)
+        monkeypatch.delenv("LLM_API_KEY")
+        without_a_key = _draft(api)
+    assert [str(request.url) for request in asked] == [
+        "https://llm.example/v1/chat/completions"
+    ]
+    assert (answer.status_code, answer.json()) == (502, NO_ANSWER)
+    assert caplog.messages[0] == "first: HTTP 401. Check LLM_API_KEY in .env"
+    assert without_a_key.status_code == 409
+
+
+@pytest.mark.parametrize("text", ["", " \n ", "Geheim " * 1200])
+def test_a_wrong_text_is_not_repeated_in_the_error(
+    api: TestClient, reader: FakeReader, text: str
+) -> None:
+    """FastAPI's own answer would hold all of the CV."""
+    answer = _draft(api, text)
+    assert answer.status_code == 422
+    [error] = answer.json()["detail"]
+    assert error["loc"] == ["body", "text"]
+    assert error["msg"].startswith("String should have at ")
+    assert "Geheim" not in answer.text
+    assert reader.asked == []
+
+
+@pytest.mark.usefixtures("demo_letters")
+def test_the_demo_reads_a_cv_without_a_model() -> None:
+    """It always knows the same profile, so the CV decides what is left of it."""
+    with local_client(create_app(demo_sources())) as api:
+        answer = _draft(api, "Vue 3, TypeScript, HTML, CSS, Playwright").json()
+    assert answer["new"]["skills"] == []
+    assert answer["gone"]["skills"] == ["Node.js", "PostgreSQL", "Python", "Git"]
+    assert "Python" in [entry["value"] for entry in answer["left_out"]]

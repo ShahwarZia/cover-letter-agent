@@ -8,16 +8,19 @@ from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
+from job_match_agent.llm.chat import ChatModel
+
 from cover_letter_agent.api.board import OpenBoard, open_ba
 from cover_letter_agent.demo.board import DemoBoard
 from cover_letter_agent.demo.files import LETTERS_FILE, ME_FILE, PROFILE_FILE
 from cover_letter_agent.demo.letters import NoLettersError, load_letters
+from cover_letter_agent.demo.reader import RecordedReader
 from cover_letter_agent.demo.runs import open_demo_found_jobs, open_demo_runs
 from cover_letter_agent.demo.writer import RecordedWriter
 from cover_letter_agent.events import Report
 from cover_letter_agent.found_jobs import FoundJobs
 from cover_letter_agent.llm.settings import load_settings
-from cover_letter_agent.my_runs import open_my_runs
+from cover_letter_agent.my_runs import my_model, open_my_runs
 from cover_letter_agent.paths import (
     found_jobs_file,
     known_jobs_file,
@@ -42,6 +45,7 @@ class Sources:
     check_model: Callable[[], object]  # raises SettingsError if no letter can start
     open_runs: OpenRuns  # it also knows who writes the letters
     open_found_jobs: OpenFoundJobs
+    pick_reader: Callable[[], ChatModel]  # reads a CV. Raises SettingsError
 
 
 def my_sources() -> Sources:
@@ -55,6 +59,8 @@ def my_sources() -> Sources:
         open_found_jobs=lambda: nullcontext(
             FoundJobs(found_jobs_file(), known_jobs_file())
         ),
+        # Nobody shows these events. If no model answers, the error names each one.
+        pick_reader=lambda: my_model(lambda event: None),
     )
 
 
@@ -74,4 +80,5 @@ def demo_sources() -> Sources:
             lambda job: RecordedWriter(letters[job.ref]), report
         ),
         open_found_jobs=open_demo_found_jobs,
+        pick_reader=RecordedReader,
     )

@@ -7,6 +7,8 @@ terminal shows the traceback.
 import logging
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from job_match_agent.profile import ProfileError
 from job_match_mcp.find import JobBoardDownError, NoPlaceError
@@ -16,6 +18,7 @@ from pydantic import BaseModel
 from cover_letter_agent.export.pdf import ExportError
 from cover_letter_agent.inputs.job import JobBoardError, JobError, JobGoneError
 from cover_letter_agent.inputs.me import MeError
+from cover_letter_agent.llm.client import ServiceError
 from cover_letter_agent.llm.settings import SettingsError
 from cover_letter_agent.workflow.runs import (
     ContactDetailsError,
@@ -73,7 +76,32 @@ class NoNameError(Exception):
         super().__init__("say your name, so that the app can hide it")
 
 
+class ReaderError(Exception):
+    """The model has read the CV, but its answer gives no profile.
+
+    Not a ``ProfileError``: that one means your saved profile, so it would tell you to
+    save another one.
+    """
+
+
 def add_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(RequestValidationError)
+    async def wrong_value(_: Request, exc: RequestValidationError) -> JSONResponse:
+        # The same answer as FastAPI's own, but without the wrong value: that can be the
+        # whole text of your CV. The field and the reason are enough.
+        errors = [
+            {key: value for key, value in error.items() if key != "input"}
+            for error in exc.errors()
+        ]
+        return JSONResponse({"detail": jsonable_encoder(errors)}, 422)
+
+    # A letter never gets here: its writer turns a ServiceError into a WriterError.
+    @app.exception_handler(ServiceError)
+    @app.exception_handler(ReaderError)
+    async def no_new_profile(_: Request, exc: Exception) -> JSONResponse:
+        logger.warning("%s", exc)
+        return _answer(502, "the model gave no usable answer, the terminal says why")
+
     @app.exception_handler(ProfileError)
     async def no_profile(_: Request, exc: ProfileError) -> JSONResponse:
         # Only the terminal says which file it is and what is wrong in it. The error

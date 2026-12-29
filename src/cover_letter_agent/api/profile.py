@@ -1,7 +1,9 @@
-"""``/profile``: a profile from your CV.
+"""``/profile``: your saved profile, and a new one from your CV.
 
-``POST /profile/cv`` reads the file on this PC and suggests what to hide. It asks no
-model, so you see the text before anybody else does.
+1. ``POST /profile/cv`` reads the file on this PC and suggests what to hide. It asks no
+   model, so you see the text before anybody else does.
+2. ``POST /profile/draft`` sends the text that you still see to the model, and says what
+   is new and what is gone. It saves nothing.
 """
 
 import logging
@@ -12,16 +14,50 @@ from tempfile import TemporaryDirectory
 from typing import Annotated
 
 from fastapi import APIRouter, File, Form, UploadFile
-from job_match_agent.cv import MAX_CV_BYTES, CvError, read_cv
+from job_match_agent.cv import MAX_CV_BYTES, MAX_CV_CHARS, CvError, clean_text, read_cv
+from job_match_agent.profile import Dropped, Profile, ProfileError, extract_profile
+from pydantic import BaseModel, StringConstraints
 
-from cover_letter_agent.api.errors import CvProblemError, NoNameError, Problem
-from cover_letter_agent.api.jobs import MySources
+from cover_letter_agent.api.errors import (
+    CvProblemError,
+    NoNameError,
+    Problem,
+    ReaderError,
+)
+from cover_letter_agent.api.jobs import MyProfile, MySources
+from cover_letter_agent.cv.compare import Entries, gone_entries, new_entries
 from cover_letter_agent.cv.hide import Piece, hide
+from cover_letter_agent.inputs.load import load_saved_profile
 from cover_letter_agent.inputs.me import MeError, load_me
 
 logger = logging.getLogger(__name__)
 
+
+class VisibleText(BaseModel):
+    """The text of the CV without the parts that you have hidden."""
+
+    text: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_CV_CHARS),
+    ]
+
+
+class DraftProfile(BaseModel):
+    """What you choose from. Nothing of it is saved yet."""
+
+    # Your saved profile without a change, or the new one if you have none.
+    profile: Profile
+    new: Entries  # only in the CV. Empty if you have no saved profile
+    gone: Entries  # only in your saved profile, also empty without one
+    left_out: tuple[Dropped, ...]  # what the model wrote and the CV doesn't show
+
+
 router = APIRouter(prefix="/profile")
+
+
+@router.get("", responses={409: {"model": Problem}})
+async def get_profile(profile: MyProfile) -> Profile:
+    return profile
 
 
 # No "async": reading a PDF can take seconds. So FastAPI runs this in a thread of its
@@ -40,12 +76,50 @@ def read_my_cv(
     return hide(_text_of(cv), name, date.today())
 
 
+@router.post("/draft", responses={409: {"model": Problem}, 502: {"model": Problem}})
+async def draft_profile(visible: VisibleText, sources: MySources) -> DraftProfile:
+    """Lets the model write a profile, and compares it with your saved one.
+
+    This takes some seconds. The code drops what the CV doesn't show.
+    """
+    # Before the model: if your file is damaged, that costs no request.
+    file = sources.profile_file
+    saved = load_saved_profile(file) if file.exists() else None
+    text = clean_text(visible.text)
+    try:
+        found = await extract_profile(sources.pick_reader(), text)
+    except ProfileError as exc:
+        raise ReaderError(str(exc)) from None
+    # Your own city is hidden, so the model takes one of an employer. Never use it.
+    left_out = tuple(entry for entry in found.dropped if entry.field != "city")
+    if saved is None:
+        new = found.profile.model_copy(update={"city": _my_city(sources.me_file)})
+        return DraftProfile(
+            profile=new, new=Entries(), gone=Entries(), left_out=left_out
+        )
+    return DraftProfile(
+        profile=saved,
+        new=new_entries(saved, found.profile),
+        gone=gone_entries(saved, found.profile, text),
+        left_out=left_out,
+    )
+
+
 def _my_name(me_file: Path) -> str:
     try:
         return load_me(me_file).contact.name
     except MeError as exc:
         logger.warning("%s", exc)
         raise NoNameError from None
+
+
+def _my_city(me_file: Path) -> str | None:
+    """Without the postal code. None if ``me.toml`` can't say it: you can type it."""
+    try:
+        city = load_me(me_file).contact.city
+    except MeError:
+        return None
+    return re.sub(r"^(?:[A-Z]{1,2}-)?\d{4,5}\b\s*", "", city) or None
 
 
 def _text_of(cv: UploadFile) -> str:
