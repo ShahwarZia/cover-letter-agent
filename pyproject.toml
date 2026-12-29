@@ -1,6 +1,6 @@
 [project]
 name = "cover-letter-agent"
-version = "0.3.0"
+version = "0.4.0"
 description = "Drafts cover letters for BA Jobsuche ads from your own facts and exports nothing without your approval"
 readme = "README.md"
 license = "LicenseRef-All-Rights-Reserved"
