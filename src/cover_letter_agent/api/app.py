@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
-from cover_letter_agent.api import jobs, letters, profile, setup
+from cover_letter_agent.api import career, jobs, letters, profile, setup
 from cover_letter_agent.api.board import SafeBoard
 from cover_letter_agent.api.desk import Desk
 from cover_letter_agent.api.errors import add_error_handlers
@@ -35,13 +35,13 @@ def create_app(sources: Sources) -> FastAPI:
         # saved runs must stay open.
         async with (
             sources.open_board() as board,
-            sources.open_profile_file() as profile_file,
+            sources.open_files() as files,
             sources.open_found_jobs() as found_jobs,
             sources.open_runs(report) as runs,
             open_queue(runs) as queue,
         ):
             app.state.board = SafeBoard(board)
-            app.state.profile_file = profile_file
+            app.state.files = files
             app.state.found_jobs = found_jobs
             app.state.desk = Desk(runs, queue)
             yield
@@ -53,6 +53,7 @@ def create_app(sources: Sources) -> FastAPI:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=HOSTS)
     app.include_router(setup.router)
     app.include_router(profile.router)
+    app.include_router(career.router)
     app.include_router(jobs.router)
     app.include_router(letters.router)
     add_error_handlers(app)

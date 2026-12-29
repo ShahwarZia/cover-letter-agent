@@ -1,6 +1,7 @@
 """Where the saved runs, the exported letters and your own files are."""
 
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -40,6 +41,26 @@ def signature_file() -> Path:
 def profile_file() -> Path:
     """Your profile, in the data folder of job-match-mcp. Both programs can save it."""
     return _data_home() / "job-match-mcp" / "profile.json"
+
+
+def career_file() -> Path:
+    """What your CV says about each job, project and degree."""
+    return data_folder() / "career.json"
+
+
+@dataclass(frozen=True)
+class Files:
+    """The files that the web app reads and changes: yours, or the copies of the demo.
+
+    Paths and not what is in them, because a change by hand has to count at once.
+    """
+
+    profile: Path
+    career: Path
+
+
+def my_files() -> Files:
+    return Files(profile=profile_file(), career=career_file())
 
 
 def _data_home() -> Path:

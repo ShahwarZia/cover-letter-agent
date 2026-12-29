@@ -10,8 +10,9 @@ from job_match_agent.llm.chat import (
 )
 from job_match_agent.output import clean
 from job_match_agent.schema import compact_errors
-from pydantic import JsonValue, ValidationError
+from pydantic import ValidationError
 
+from cover_letter_agent.llm.ask import object_schema
 from cover_letter_agent.llm.client import ServiceError
 from cover_letter_agent.text import clean_lines
 from cover_letter_agent.writer.prompt import all_facts, system_prompt, user_prompt
@@ -61,7 +62,7 @@ def _schema(fact_ids: Iterable[str]) -> JsonObject:
     The facts stand before the text, so that the model picks them first and then
     writes about them.
     """
-    paragraph = _object(
+    paragraph = object_schema(
         facts={
             "type": "array",
             "items": {"type": "string", "enum": [*fact_ids]},
@@ -69,19 +70,10 @@ def _schema(fact_ids: Iterable[str]) -> JsonObject:
         },
         text={"type": "string"},
     )
-    return _object(
+    return object_schema(
         gaps={"type": "array", "items": {"type": "string"}, "maxItems": 5},
         paragraphs={"type": "array", "items": paragraph, "minItems": 2, "maxItems": 4},
     )
-
-
-def _object(**properties: JsonValue) -> JsonObject:
-    return {
-        "type": "object",
-        "properties": properties,
-        "required": [*properties],
-        "additionalProperties": False,
-    }
 
 
 def _cleaned(draft: Draft) -> Draft:

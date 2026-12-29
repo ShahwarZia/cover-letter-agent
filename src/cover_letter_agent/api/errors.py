@@ -16,6 +16,7 @@ from jobsuche_client import JobsucheError
 from pydantic import BaseModel
 
 from cover_letter_agent.export.pdf import ExportError
+from cover_letter_agent.files import NotSavedError
 from cover_letter_agent.inputs.job import JobBoardError, JobError, JobGoneError
 from cover_letter_agent.inputs.load import NoProfileError
 from cover_letter_agent.inputs.me import MeError
@@ -84,11 +85,11 @@ class ReaderError(Exception):
     """
 
 
-class NotSavedError(Exception):
-    """The PC can't write the profile, for example because the disk is full.
+class NoCareerError(Exception):
+    """Your CV hasn't been read yet, or your career file was damaged."""
 
-    Not a ``ProfileError`` either: nothing is wrong with the profile.
-    """
+    def __init__(self) -> None:
+        super().__init__("there is no career yet, make one from your CV first")
 
 
 def add_error_handlers(app: FastAPI) -> None:
@@ -131,7 +132,7 @@ def add_error_handlers(app: FastAPI) -> None:
     async def not_saved(_: Request, exc: NotSavedError) -> JSONResponse:
         # The text holds a path, so only the terminal gets it.
         logger.warning("%s", exc)
-        return _answer(500, "the profile can't be saved, the terminal says why")
+        return _answer(500, f"{exc.what} can't be saved, the terminal says why")
 
     @app.exception_handler(NoPlaceError)
     async def no_place(_: Request, exc: NoPlaceError) -> JSONResponse:
@@ -196,6 +197,7 @@ def add_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(BeingWrittenError)
     @app.exception_handler(ContactDetailsError)
     @app.exception_handler(CvProblemError)
+    @app.exception_handler(NoCareerError)
     @app.exception_handler(NoDecisionError)
     @app.exception_handler(NoNameError)
     @app.exception_handler(NothingToRetryError)
