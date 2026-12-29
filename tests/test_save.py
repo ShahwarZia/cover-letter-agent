@@ -15,7 +15,14 @@ from cover_letter_agent.inputs.me import (
     load_contact,
     load_facts,
 )
-from cover_letter_agent.inputs.save import add_facts, add_new_facts, save_contact
+from cover_letter_agent.inputs.save import (
+    UnknownFactError,
+    add_facts,
+    add_new_facts,
+    change_fact,
+    delete_fact,
+    save_contact,
+)
 
 CONTACT = Contact(
     name="Mara Beispiel",
@@ -126,6 +133,146 @@ def test_my_comments_stay_where_they_are(file: Path) -> None:
     expected = COMMENTS.replace("# below it\n", '# below it\nF2 = "neu"\n')
     expected = expected.replace("# nothing yet\n", '# nothing yet\nF3 = "neu"\n')
     assert file.read_text("utf-8") == expected
+
+
+MY_FACTS = f"""\
+{HEAD}
+[facts.work."Muster Praxissoftware GmbH"]
+# above F1
+F1 = "Drei Jahre Vue."  # behind F1
+F2 = '''
+In zwei
+Zeilen.'''
+
+# Now about me
+[facts.about_me]
+F3 = "Ich bin neugierig."
+"""
+
+
+def test_a_changed_fact_keeps_its_id_and_my_comments(file: Path) -> None:
+    file.write_text(MY_FACTS, "utf-8")
+    change_fact("F1", PRAXIS, ' Vier Jahre "Vue". ', file)
+    expected = MY_FACTS.replace("Drei Jahre Vue.", 'Vier Jahre \\"Vue\\".')
+    assert file.read_text("utf-8") == expected
+    # Nothing is new here, so it stays as I have typed it.
+    change_fact("F2", PRAXIS, "In zwei\nZeilen.", file)
+    assert file.read_text("utf-8") == expected
+
+
+def test_a_fact_moves_to_its_new_place_with_its_comment(file: Path) -> None:
+    file.write_text(MY_FACTS, "utf-8")
+    change_fact("F1", ABOUT_ME, "Vier Jahre Vue.", file)
+    assert _changes(MY_FACTS, file) == [
+        '- F1 = "Drei Jahre Vue."  # behind F1',
+        '+ F1 = "Vier Jahre Vue." # behind F1',
+    ]
+    change_fact("F3", NEW, "Ich bin neugierig.", file)
+    texts, places = load_facts(file)
+    assert list(texts) == ["F2", "F3", "F1"]
+    assert (places["F1"], places["F3"]) == (ABOUT_ME, NEW)
+
+
+def test_a_deleted_fact_leaves_my_comments(file: Path) -> None:
+    file.write_text(MY_FACTS, "utf-8")
+    delete_fact("F2", file)
+    delete_fact("F1", file)  # the table is empty now
+    gone = ['- F1 = "Drei Jahre Vue."  # behind F1', "- F2 = '''"]
+    assert _changes(MY_FACTS, file) == [*gone, "- In zwei", "- Zeilen.'''"]
+    assert load_facts(file).texts == {"F3": "Ich bin neugierig."}
+
+
+def test_a_deleted_id_never_comes_back(file: Path) -> None:
+    """A saved letter that names F3 would show another fact."""
+    file.write_text(MY_FACTS, "utf-8")
+    delete_fact("F3", file)
+    assert _changes(MY_FACTS, file) == [
+        '- F3 = "Ich bin neugierig."',
+        "+ # F3 was deleted",
+    ]
+    delete_fact("F2", file)  # F3 is still the highest one, so this needs no line
+    delete_fact("F1", file)
+    assert load_facts(file) == ({}, {})
+    assert file.read_text("utf-8").count("was deleted") == 1
+    assert add_facts([(ABOUT_ME, "neu")], file) == ["F4"]
+    delete_fact("F4", file)
+    assert add_facts([(STUDIES, "neu")], file) == ["F5"]
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        "[facts.education]\nF2 = 'x'\n[facts.about_me]\nF1 = 'x'",
+        "[facts]\nabout_me = {F1 = 'x', F2 = 'x'}",
+    ],
+)
+def test_the_last_line_of_the_file_has_no_end(file: Path, facts: str) -> None:
+    """The line about F2 must not land behind the last fact: nothing finds it there."""
+    file.write_text(f"{HEAD}{facts}", "utf-8")
+    delete_fact("F2", file)
+    assert file.read_text("utf-8").endswith("\n# F2 was deleted\n")
+    assert add_facts([(ABOUT_ME, "neu")], file) == ["F3"]
+
+
+def test_an_employer_with_a_space_behind_it(file: Path) -> None:
+    """The place has no space, but the table in the file is still this one."""
+    text = f"{HEAD}[facts.work.'A ']\nF1 = 'x'\nF2 = 'x'\nF3 = 'x'\n"
+    file.write_text(text, "utf-8")
+    delete_fact("F1", file)
+    change_fact("F2", Place(kind="work", employer="A"), "y", file)
+    change_fact("F3", OWN, "z", file)
+    assert load_facts(file) == (
+        {"F2": "y", "F3": "z"},
+        {"F2": Place(kind="work", employer="A"), "F3": OWN},
+    )
+    assert "[facts.work.'A ']\nF2 = 'y'\n" in file.read_text("utf-8")
+
+
+@pytest.mark.parametrize("old", ["", f"{HEAD}[facts.about_me]\nF1 = 'x'\n"])
+def test_an_unknown_fact(file: Path, old: str) -> None:
+    if old:
+        file.write_text(old, "utf-8")
+    with pytest.raises(UnknownFactError):
+        change_fact("F2", ABOUT_ME, "y", file)
+    with pytest.raises(UnknownFactError):
+        delete_fact("F2", file)
+    assert not old or file.read_text("utf-8") == old
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        "[facts]\nabout_me = {F1 = 'x', F2 = 'x', F3 = 'x'}",
+        "facts = {work = {A = {F1 = 'x', F2 = 'x'}}, education = {F3 = 'x'}}",
+        "[facts]\nown_projects.F1 = 'x'\nabout_me.F2 = 'x'\nown_projects.F3 = 'x'",
+        "[facts.work.A]\nF1 = 'x'\n[facts.education]\nF2 = 'x'\n[facts.work.B]\nF3='x'",
+        # An employer with the name of a fact.
+        "[facts.work.F3]\nF1 = 'x'\n[facts.about_me]\nF2 = 'x'\nF3 = 'x'",
+    ],
+)
+@pytest.mark.parametrize("place", [place for place, _ in FACTS])
+def test_change_and_delete_in_every_form_of_a_toml_file(
+    file: Path, facts: str, place: Place
+) -> None:
+    # "facts = {...}" can't stand below [contact].
+    text = f"{facts}\n{HEAD}" if facts.startswith("facts") else f"{HEAD}{facts}"
+    file.write_text(text, "utf-8")
+    before = load_facts(file)
+    change_fact("F1", before.places["F1"], "same place", file)
+    change_fact("F2", place, "moved", file)
+    delete_fact("F3", file)
+    assert load_facts(file) == (
+        {"F1": "same place", "F2": "moved"},
+        {"F1": before.places["F1"], "F2": place},
+    )
+    assert add_facts([(place, "neu")], file) == ["F4"]
+
+
+def test_a_change_that_wouldnt_load_replaces_nothing(file: Path) -> None:
+    file.write_text(MY_FACTS, "utf-8")
+    with pytest.raises(MeError, match=r"facts\.F1: is empty"):
+        change_fact("F1", PRAXIS, " ", file)
+    assert file.read_text("utf-8") == MY_FACTS
 
 
 @pytest.mark.parametrize(

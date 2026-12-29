@@ -29,7 +29,7 @@ from cover_letter_agent.paths import (
     signature_file,
 )
 from cover_letter_agent.writer.model import ModelWriter
-from cover_letter_agent.writer.types import Writer, WriterError
+from cover_letter_agent.writer.types import Draft, Paragraph, Writer, WriterError
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("sample_files")]
 
@@ -44,6 +44,11 @@ MARK = {
     "reason": "the number 2018 is not in any fact of Muster Web",
     "typed": False,
 }
+# Why an approval is refused after I have changed my facts.
+NEW_PROBLEM = (
+    "version 1 was not exported, because your facts have changed, and the check found "
+    "a new problem. Read it, then approve it again"
+)
 
 
 def _part(text: str, *facts: str) -> dict[str, object]:
@@ -513,6 +518,102 @@ async def test_a_letter_that_i_send_back_goes_into_the_queue(
     writer.answers.put_nowait(DRAFT)
     await _until(api, run_id, "review")
     assert (await api.get(f"/letters/{run_id}")).json()["version"] == 2
+
+
+async def test_a_letter_whose_fact_i_correct(
+    api: httpx.AsyncClient, writer: WaitingWriter
+) -> None:
+    """The letter says "seit 2022"."""
+    run_id = await _ready(api, writer)
+    before = (await api.get(f"/letters/{run_id}")).json()
+    place = before["facts"]["F1"]["place"]
+    new = {"text": FACT.replace("2022", "2023"), "place": place}
+    assert (await api.put("/facts/F1", json=new)).status_code == 200
+    # The run has its own copy until I decide something.
+    assert (await api.get(f"/letters/{run_id}")).json() == before
+
+    refused = await _decide(api, run_id, 1, "approve")
+    assert (refused.status_code, refused.json()) == (409, {"detail": NEW_PROBLEM})
+    marked = (await api.get(f"/letters/{run_id}")).json()
+    mark = MARK | {
+        "words": "2022",
+        "reason": "the number 2022 is not in any fact of Muster Web",
+    }
+    before["paragraphs"][1]["problems"] = [mark]
+    # Also the etag is the old one, because the text is.
+    assert marked == before | {
+        "changed": ["me"],
+        "changed_at": marked["changed_at"],
+        "facts": before["facts"] | {"F1": new},
+    }
+
+    exported = await _decide(api, run_id, 1, "approve", etag=before["etag"])
+    assert exported.json()["state"] == {"kind": "exported"}
+
+
+async def test_an_edit_of_a_letter_whose_fact_i_delete(
+    api: httpx.AsyncClient, writer: WaitingWriter
+) -> None:
+    run_id = await _ready(api, writer)
+    before = (await api.get(f"/letters/{run_id}")).json()
+    assert (await api.delete("/facts/F1")).status_code == 204
+    assert (await api.get(f"/letters/{run_id}")).json() == before
+
+    edited = (await _decide(api, run_id, 1, "edit", subject=["Neu"])).json()
+    assert edited["state"] == {"kind": "review"}
+    assert "F1" not in edited["facts"]
+    part = edited["paragraphs"][1]
+    # The ID stays, so that the hint and the paragraph fit together.
+    assert part["facts"] == ["F1"]
+    mark = {"words": "", "reason": "there is no fact F1", "typed": False}
+    assert mark in part["problems"]
+
+    comment = "Erzähle von der Terminplanung."
+    sent = await _decide(api, run_id, 2, "send_back", text=comment)
+    assert sent.status_code == 200
+    text = "Ich habe eine Webanwendung für die Terminplanung mitentwickelt."
+    writer.answers.put_nowait(
+        Draft(paragraphs=(Paragraph(facts=("F2",), text=text),), gaps=())
+    )
+    await _until(api, run_id, "review")
+    after = (await api.get(f"/letters/{run_id}")).json()
+    assert [part["problems"] for part in after["paragraphs"]] == [[], [], [], []]
+    exported = await _decide(api, run_id, 3, "approve")
+    assert exported.json()["state"] == {"kind": "exported"}
+
+
+async def test_a_letter_after_i_have_deleted_all_my_facts(
+    api: httpx.AsyncClient, writer: WaitingWriter
+) -> None:
+    """No decision is possible, but nothing is lost. A new fact is enough to go on."""
+    run_id = await _ready(api, writer)
+    before = (await api.get(f"/letters/{run_id}")).json()
+    for number in range(1, 6):
+        assert (await api.delete(f"/facts/F{number}")).status_code == 204
+
+    for refused in (
+        await _decide(api, run_id, 1, "approve"),
+        await _decide(api, run_id, 1, "edit", text="Mein Text."),
+        await _decide(api, run_id, 1, "send_back", text="Kürzer, bitte."),
+        await api.get(f"/letters/{run_id}/pages/1"),  # it shows what I would approve
+    ):
+        assert refused.status_code == 409
+        assert refused.json() == {
+            "detail": "there are no facts yet, and a letter needs at least one"
+        }
+    assert (await api.get(f"/letters/{run_id}")).json() == before
+
+    new = {"text": "Ich lerne gern.", "place": {"kind": "about_me"}}
+    assert (await api.post("/facts", json=new)).json()["id"] == "F6"
+    # The letter names F1, and that one is gone.
+    refused = await _decide(api, run_id, 1, "approve")
+    assert (refused.status_code, refused.json()) == (409, {"detail": NEW_PROBLEM})
+    marked = (await api.get(f"/letters/{run_id}")).json()
+    reasons = [mark["reason"] for mark in marked["paragraphs"][1]["problems"]]
+    assert "there is no fact F1" in reasons
+    exported = await _decide(api, run_id, 1, "approve")
+    assert exported.json()["state"] == {"kind": "exported"}
+    assert exported.json()["text"] == before["text"]
 
 
 async def test_my_contact_details_are_not_sent_back(

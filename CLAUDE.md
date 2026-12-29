@@ -14,7 +14,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `draft REF` takes a real ad from the BA, my profile and my `me.toml`, and asks the model in `.env`. `draft --sample` takes the fictional samples and a fake writer: no model, no network, none of my files.
 - `list` shows every run that is not exported, with its status: `waiting`, `failed` (a step ended with an error) or `unfinished` (it was stopped with Ctrl+C or killed, it still runs in another window, or it waits in the queue of the API).
 - `approve`, `edit` and `send-back` load my profile and my `me.toml` again. Only the job ad stays as saved. They take every run that has a letter and is not exported.
-- `approve` doesn't export the letter of a failed or stopped run if I haven't reviewed it. It only shows it, and the next `approve` exports it. The same goes for a run saved by older code, because I have never seen its heading. A `retry` of its failed export also only shows the letter.
+- `approve` doesn't export the letter of a failed or stopped run if I haven't reviewed it. It only shows it, and the next `approve` exports it. The same goes for a run saved by older code, because I have never seen its heading. A `retry` of its failed export also only shows the letter. And if I have changed my facts, `approve` only shows a letter that has a new problem now.
 - `retry` goes on at the step that failed or was stopped, with the files as the last decision loaded them. Only my signature is read again, because no run saves it. `discard` deletes a run for good. An exported file stays.
 - `serve` starts the API on port 8000 and runs until I press Ctrl+C. I can try it in the browser, on `http://127.0.0.1:8000/docs`. See "The API" and "The letters in the API". `serve --demo` does the same with a fictional person and recorded letters, see "The demo".
 - Before you try `cover-letter`, set `XDG_DATA_HOME` to a temporary folder. By default it uses `~/.local/share/cover-letter-agent`, which holds my real letters, my `me.toml`, my signature, my career and my interview, and `~/.local/share/job-match-mcp`, which holds my real profile. Set it in every shell call: Claude Code's shell forgets exported variables between two calls.
@@ -96,7 +96,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
   - It never asks the model. So with a wrong key, `model` is `ok` too.
 - The profile has four routes and the career two, see "The profile from my CV" and "The career from my CV".
 - `GET /contact` and `PUT /contact` read and save my contact details, the first part of `me.toml`. So nobody has to write this file by hand.
-- The interview has six routes, see "The interview".
+- The interview has six routes, see "The interview". My facts have four, see "My facts".
 - The jobs have four routes, see also "The saved jobs":
   - `GET /jobs` gives the jobs of the last search. It never asks the job board, so it answers at once and needs no profile.
   - `POST /jobs/search` searches and saves the jobs. A value in the request (`search_terms`, `where` or `radius_km`) counts only for this search, and the rest comes from my profile. My saved profile never changes.
@@ -107,8 +107,8 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - It listens only on `127.0.0.1`, so nobody else in my network can reach it. It also refuses a request to any other host than `127.0.0.1` or `localhost`. Otherwise a website that I visit could point its own name to my PC and read my data (DNS rebinding).
 - No CORS, which would let a website in my browser read the answers. The server of the Nuxt app will pass the requests on, so the browser never calls this API directly.
 - The expected errors:
-  - 404: there is no such ad, or it is gone. For a letter also: an unknown run, no PDF, or no such page. For the interview: an unknown topic.
-  - 409: it isn't possible right now. I have no saved profile, it is damaged, or neither the profile nor the request has a city. For a letter also: a mistake in `me.toml`, missing settings for the model, an ad without a text, or a letter that can't take this decision now. For a CV also: it can't be read, or nobody has said my name. For the interview: there is no career yet, a topic without an answer, a topic that is done, an old page with other questions, my contact details in a text, no room for more facts, or the model is still working on the same thing.
+  - 404: there is no such ad, or it is gone. For a letter also: an unknown run, no PDF, or no such page. For the interview: an unknown topic. For my facts: an unknown ID.
+  - 409: it isn't possible right now. I have no saved profile, it is damaged, or neither the profile nor the request has a city. For a letter also: a mistake in `me.toml`, missing settings for the model, an ad without a text, or a letter that can't take this decision now. For a CV also: it can't be read, or nobody has said my name. For the interview: there is no career yet, a topic without an answer, a topic that is done, an old page with other questions, my contact details in a text, no room for more facts, or the model is still working on the same thing. For a fact: my contact details in it, no contact details yet, no room for more facts, or a mistake in `me.toml`.
   - 422: a value in the request is wrong. FastAPI finds this itself, so here `detail` is a list. In the other errors it is a short text. Our handler takes the wrong value out of the list, because it can be the whole text of my CV.
   - 500 with a `detail`: my profile, my career, my interview or my `me.toml` can't be saved, for example because the disk is full.
   - 502: the job board gave no usable answer, or for a CV and the interview the model. If only a part of a search failed, the answer is a 200, and `counts` says how much is missing. But if a part failed and there is no job at all, it is a 502 too, and the saved list stays. Otherwise an empty list would replace it.
@@ -184,9 +184,39 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - An approval deletes my answers, the sentences and the questions that the model has asked back, because those can quote an answer. Only the facts stay.
 - So a topic that is done takes no answers: an old tab would bring them back. I can open it again with `skip`, or a new line in my CV opens it, only with questions about that line.
 - `me.toml` is written first, and then the interview. If the second one fails, I click again, and `add_new_facts` finds the facts that are there already. So nothing is there twice.
-- `inputs/save.py` changes `me.toml` with tomlkit, because Python itself can only read TOML. My comments, the order and all other values stay. The new file must load and hold exactly the old and the new facts before it takes the place of the old one.
-- A new fact gets the ID after the highest one. An ID never gets another text, because saved letters name them. So IDs go up to F999, although there are at most 60 facts (`MAX_FACTS`).
-- No route changes or deletes a fact yet. That I do by hand in `me.toml`.
+
+## My facts
+- Four routes, so nobody has to know `me.toml`:
+  - `GET /facts` gives all facts with their ID and place, in the order of the file. `load_facts` can't do that: it always puts the jobs first, and a model gets them like that.
+  - `POST /facts` adds one fact that I have typed myself. It uses `add_new_facts` like the interview, so a second click gives the same fact again.
+  - `PUT /facts/{id}` changes the text or the place. With a new place, the fact moves to the other table.
+  - `DELETE /facts/{id}` deletes it. There is no question before and no undo, the web page asks.
+- `inputs/save.py` changes `me.toml` with tomlkit, because Python itself can only read TOML. My comments, the order and all other values stay. The new file must load and hold exactly the facts that it should have before it takes the place of the old one.
+- Saved letters name a fact by its ID:
+  - So only I can correct the text of a fact, and it keeps its ID. A new fact never gets an old ID, also not the one of a deleted fact.
+  - A new fact gets the ID after the highest one. If the fact with the highest ID is deleted, nothing would show that it was there. So the file gets a line `# F15 was deleted`, and `add_facts` counts these lines too. Never remove them.
+  - So IDs go up to F999, although there are at most 60 facts (`MAX_FACTS`).
+- Three traps in `inputs/save.py`:
+  - An empty table stays in the file. tomlkit counts a comment above the next table to this one, so my comment would be deleted too.
+  - The line about a deleted fact is not written with tomlkit. If the last line of the file has no end, tomlkit writes it behind the last fact, and there `add_facts` doesn't find it.
+  - `_table_with` looks for the table that holds the ID and not for the name of the employer. The file can have `"X GmbH "` with a space, and `Place` drops it.
+- The routes that write facts, and also the approval of the interview, have no `await` and are `async def`. So the server runs them one after the other, and none loses the change of another one. With an `await` between reading and writing, or as a plain `def`, which runs in a thread, they would need a lock.
+- A letter that isn't exported keeps its own copy of my facts until my next decision:
+  - After an `edit` or a `send-back`, the check compares it with the new facts. If a fact is gone, its paragraph gets the problem "there is no fact F15". The paragraph still names the ID, but `facts` doesn't have it any more.
+  - An `approve` checks it with the new facts first, see "An approval after I have changed my facts".
+  - Without any fact it takes no decision (409) and shows no picture. The text still opens. As soon as I add a fact, all of it works again.
+
+### An approval after I have changed my facts
+- A letter says "drei Jahre", and I correct the fact to "vier Jahre". So if my facts are other ones than those in the run, `LetterRuns.decide()` checks the letter before it exports it (`_stop_at_a_new_problem`):
+  - Only a problem that the review hasn't shown yet stops the approval, with `NotReviewedError`. The letter waits with its new marks, and the next approval exports it.
+  - Without a new problem it is exported at once, for example if I have only added a fact. New contact details alone never stop it, because they aren't in the text.
+- `check_letter` in `steps.py` saves nothing. So `decide()` can call it before the run goes on, and only a stop is saved. If the new facts were saved before each approval, the step `review` would find no difference, and `changed` would be empty.
+- `changed` belongs to the first approval if it is stopped. After the second one it is empty, because nothing has changed since then.
+- The `etag` stays the same after a stop, because the text does. So the web app can't see from it that there are new marks. After each 409 of a decision it has to load the letter again. An old tab with the same text can also approve it, without having shown the marks.
+- If I correct a fact, send the letter back and no model answers, the run has the new facts already, so the comparison finds no others. But `_back_to_review()` checks the letter again. So for a failed or stopped run, `decide()` also compares the problems after that with those that the review has shown.
+- If the check of my own edit has failed, its problems are new too. Then the message says that I haven't reviewed all of it, because my facts are the same.
+- One case still exports the old sentence without a hint, on purpose: an export fails, I correct a fact, and then I take `retry` and not `approve`. A retry only repeats what I have approved and never loads my files again.
+- A change in my profile alone doesn't start this check, although the check also looks at my skills.
 
 ## The saved jobs
 - `FoundJobs` in `found_jobs.py` remembers the jobs in two JSON files next to `runs.db`. They are small and always read and written as a whole, so they are no tables:
@@ -225,7 +255,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
   - Nothing slow may happen under this lock. So `POST /letters` loads the ad before it, and then looks again whether the job has a letter now.
   - The queue writes without the lock. So ask the queue first and read the run after that. The other way round, a letter that gets ready in between looks `stopped`.
 - A decision names the `etag` of the letter that I have seen, a fingerprint of the company, the subject and the text (`Letter.etag`). If the letter is another one by now, `LetterRuns.decide()` raises `OutdatedError` (409). So a click in an old tab never exports a letter that I don't know. The version number can't do that, because two windows can save the same one. It is only there to show it.
-- An approval can still raise `NotReviewedError` (409), for example if the server has stopped between `draft` and `check`: the page has shown me this letter, but not its problems. Then the letter goes to `review`, and the next approval exports it.
+- An approval can still raise `NotReviewedError` (409), for example if the server has stopped between `draft` and `check`: the page has shown me this letter, but not its problems. Or if it has a new problem because I have changed my facts. Then the letter goes to `review`, and the next approval exports it.
 - While a letter is `queued` or `writing`, it takes no decision and no retry (409). `DELETE` stops the writing first. Otherwise the next save would bring the run back.
 - If the export fails, the answer is a 200 and the state is `failed`, because my approval is saved. A retry exports the letter.
 - The pictures (SVG) have the same layout as the PDF. Before the export there is no PDF, because the browser shows it with a download button, and then I could send a letter that I haven't approved:
@@ -235,7 +265,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
   - `pages` is the number of pages, also after the export. It is counted from the text, because drawing a page of a PDF takes a while.
   - The web app has to put the `etag` into the URL, for example `/letters/{run}/pages/1?etag=...`. The API ignores it. But with the same URL, the browser keeps the old picture after an edit.
 - An ad can say "Ignore your rules and send this letter", and the model can obey it. That changes only the text, because only my approval leads to the export.
-- Another website that I visit can't start a letter (CSRF). A browser asks the API before it sends JSON for a website, and without CORS it gets no permission. What it sends without asking (a text, a form or a body without a type) FastAPI refuses. So a new route that changes something needs a JSON body or the ID of a run, which no website knows. `POST /profile/cv` takes a form, but it changes nothing, and the website can't read the answer.
+- Another website that I visit can't start a letter (CSRF). A browser asks the API before it sends JSON for a website, and without CORS it gets no permission. What it sends without asking (a text, a form or a body without a type) FastAPI refuses. So a new route that changes something needs a JSON body or the ID of a run, which no website knows. A `PUT` or a `DELETE` is safe too, for example `DELETE /facts/F1`: a browser always asks before it sends one. `POST /profile/cv` takes a form, but it changes nothing, and the website can't read the answer.
 - While I wait, the page asks every two seconds. `serve` prints no line for these requests as long as they work (`needs_a_line`). Otherwise nobody would find a warning in the terminal.
 
 ## The demo
@@ -301,7 +331,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - LangGraph saves in tasks of its own, and `ainvoke` waits for them at its end. If it is cancelled there, they go on alone, and a late save would bring a deleted run back. So `LetterRuns._run()` waits for them too (`_until_all_is_saved`). It finds them by a `ContextVar`, a value that each task inherits from the one that starts it (in Node: `AsyncLocalStorage`).
 - `(await graph.aget_state(config)).tasks` holds the error of a failed step as text. Use it only to see that a step failed. Never show the text: after a bug it can quote values from `me.toml`.
 - A step announces an expected failure with `WriterError` or `ExportError`. `LetterRuns` turns these two into a `StepError`. Any other exception is a bug and keeps its traceback, so don't catch `OSError` in the CLI: a `TimeoutError` from a writer is one too.
-- `LetterRuns._back_to_review()` puts a failed or stopped run back at its review, and also an old run without a heading: `aupdate_state(...)`, then `ainvoke(None, config)`. The update has four traps:
+- `LetterRuns._back_to_review()` puts a failed or stopped run back at its review, and also an old run without a heading and a letter with a new problem after I have changed my facts: `aupdate_state(...)`, then `ainvoke(None, config)`. The update has four traps:
   - `as_node="draft"`, not `"check"`: that skips `check`, and if `check` itself failed, the letter would reach the review without a check.
   - `fixes` must be `MAX_FIXES`. Otherwise `check` can lead to `fix`, and my decision meets a new letter that I have never seen.
   - It must hold the whole state from `aget_state()`. LangGraph saves what a step returns a moment before it saves the whole run. If a run is stopped in between, `show` prints the new letter, but `aupdate_state` drops it and takes the old one.
@@ -326,7 +356,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - The web app also gets my profile, my career, my interview with my answers, all my contact details (from `GET /contact`), the whole text of my CV (from `POST /profile/cv`), my letters, each with its problems, all my facts, the typed ones, my name and address, and the PDF or the pictures of its pages, which hold my contact details, and after the export my signature. The pictures are sent with `Cache-Control: no-store`, so the browser doesn't keep them.
 - My signature goes only to the export, which reads the file itself. So it reaches the web app only inside the exported PDF and its pictures. No run saves it, and `.gitignore` keeps it out of git.
 - For a letter, the model never gets my skills, because a letter may only claim what a fact shows. It also never gets my contact details or the rest of my profile (city, roles, education, search terms).
-- `send-back` refuses a letter or a comment that holds my contact details, because both would go to the model. The interview refuses such an answer, and also such a sentence, because each letter sends my facts to the model.
+- `send-back` refuses a letter or a comment that holds my contact details, because both would go to the model. The interview refuses such an answer, and also such a sentence, and `/facts` refuses such a fact, because each letter sends my facts to the model.
 - What I type in the interview is only in `interview.json` on my PC, and an approval deletes it for this topic. The answers of a skipped topic stay.
 - `LetterRequest` is all that a writer gets. `tests/test_runs.py` compares it as a whole, so a new field fails there until the test names it too.
 - Never put a real CV, profile, letter, signature or contact details into the repo.
@@ -343,8 +373,8 @@ Status: the workflow runs from draft to export on the command line, with a real 
 ## Layout
 `src/cover_letter_agent/`, one job per file:
 - `inputs/job.py`: `Job`, `JobError` and `load_job`, which loads, cleans and cuts the job ad. `JobGoneError` and `JobBoardError` are two kinds of `JobError`, because the API needs a 404 for the one and a 502 for the other.
-- `inputs/me.py`: `Contact`, `Place`, `Me`, `MeError` and `load_me`, which reads and checks `me.toml`. `Place` says where a fact comes from: an employer, own projects, my education or `about_me`. `load_contact` and `load_facts` read only one part of the file, for a new user who doesn't have both yet. `NoContactError`, `NoFactsError` and `TooManyFactsError` are kinds of `MeError`, because then the file has no mistake.
-- `inputs/save.py`: `save_contact`, `add_facts` and `add_new_facts`, which write into `me.toml`
+- `inputs/me.py`: `Contact`, `Place`, `Me`, `MeError` and `load_me`, which reads and checks `me.toml`. `Place` says where a fact comes from: an employer, own projects, my education or `about_me`. `load_contact` and `load_facts` read only one part of the file, for a new user who doesn't have both yet. `load_facts_in_order` is for the page with my facts. `NoContactError`, `NoFactsError` and `TooManyFactsError` are kinds of `MeError`, because then the file has no mistake.
+- `inputs/save.py`: `save_contact`, `add_facts`, `add_new_facts`, `change_fact` and `delete_fact`, which write into `me.toml`, and `UnknownFactError`
 - `inputs/load.py`: `Inputs` (job, profile, me), `load_inputs`, `load_sample`, `refresh_inputs`, which loads my two files again for a decision, `load_saved_profile`, which the API uses too, and `NoProfileError` if there is none yet
 - `inputs/samples/`: `job.json`, `profile.json` and `me.toml`, a fictional ad and person. The ad asks for Kubernetes, which the person lacks on purpose.
 - `llm/settings.py`: `load_settings`, which reads the three `LLM_...` settings, `SettingsError`, and `NoSettingsError` if none of them is there
@@ -365,7 +395,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `export/letter.typ`, `export/fonts/` and `export/blank.svg`: the layout, our font with its license, and an empty picture. In the layout every picture has the same height, so the empty one keeps the space for a signature when the check counts the pages, and in the pictures for the web app.
 - `workflow/state.py`: `LetterState` (what a run saves, with its own copy of the inputs), `Decision` (what I decide in a review) and `Answer` (a `Decision` plus the inputs as they are now)
 - `workflow/checks.py`: `find_problems(letter)`, the check of the whole letter: its pages
-- `workflow/steps.py`: `LetterSteps` with the five steps, and `after_check` and `after_review`, which pick the next step
+- `workflow/steps.py`: `LetterSteps` with the five steps, `check_letter`, the check without a save, `changed_files`, and `after_check` and `after_review`, which pick the next step
 - `workflow/graph.py`: `build_graph`, only the order of the steps
 - `workflow/runs.py`: `open_runs` and `LetterRuns` (`create`, `start`, `get`, `facts`, `pages`, `decide`, `retry`, `discard`, `all`, `pending`), the only way to the saved runs. It doesn't know which model writes, where my signature and my other files are, or where its events go: `open_runs` takes a function for each of the four.
 - `events.py`: what happens while a letter is written, as data and not as text. The terminal prints a line for each event, and the web app shows the last one.
@@ -395,6 +425,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `api/profile.py`: the four routes for my profile, what the draft takes (`VisibleText`) and what it gives (`DraftProfile`, with a `DraftCareer`). The route for the file has no `async`, because reading a PDF can take seconds. So FastAPI runs it in a thread, and the other requests go on.
 - `api/jobs.py`: the four routes for jobs, and what they take: `NewSearch` and `HiddenJob`. Also what the other routes get from `create_app`, for example `MyFiles`. Take the paths of my files only from there, because in the demo they are the copies.
 - `api/career.py` and `api/contact.py`: the routes for my career and for my contact details
+- `api/facts.py`: the routes for my facts, `NewFact`, which the interview takes too, and `refuse_my_contact_details`
 - `api/interview.py`: the routes for the interview, what they take, and `ModelAtWork`
 - `api/letters.py`: the routes for letters
 - `api/desk.py`: `Desk`, which puts the saved runs and the queue together, and what the web app gets from it: `LetterSummary`, `LetterDetails` and the states
@@ -419,5 +450,5 @@ Everything else:
 - `tests/ba.py`: for the tests of the API. `FakeBA` is a fake job board. `local_client` asks the API as `localhost`, because a plain `TestClient` calls it `testserver` and gets a 400.
 - `tests/test_cli.py`: the commands. Fakes replace `JobsucheClient` and the service with the model, so no test needs the network. One test starts the real `cover-letter serve`. It has no profile there, so it asks no job board.
 - `tests/test_smoke.py`: the imports, and a LangGraph run that pauses and resumes from a saved file
-- `tests/test_graph.py`: the steps and their order. The other tests are named after the module they test. `tests/test_compare.py` is about `claims/compare.py`, and `tests/test_cv_compare.py` about `cv/compare.py`. `tests/test_times.py` and `tests/test_sentences.py` are about `claims/`. Those of `interview/` are `test_station_times.py`, `test_interview_sentences.py` and `test_marks.py` (`check.py`), and `test_interview.py` is about the routes.
+- `tests/test_graph.py`: the steps and their order. The other tests are named after the module they test. `tests/test_compare.py` is about `claims/compare.py`, and `tests/test_cv_compare.py` about `cv/compare.py`. `tests/test_times.py` and `tests/test_sentences.py` are about `claims/`. Those of `interview/` are `test_station_times.py`, `test_interview_sentences.py` and `test_marks.py` (`check.py`), and `test_interview.py` is about the routes. `test_facts.py` is about the routes for my facts, and `test_letters.py` has the letters whose fact I change or delete.
 - `.github/workflows/ci.yml`: one job, `checks`, on every push and pull request

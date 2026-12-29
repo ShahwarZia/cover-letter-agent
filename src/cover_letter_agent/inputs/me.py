@@ -5,7 +5,7 @@ import tomllib
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Annotated, Literal, NamedTuple
+from typing import Annotated, Literal, NamedTuple, cast
 
 from job_match_agent.schema import compact_errors
 from job_match_agent.text import normalize, phrase_pattern
@@ -204,6 +204,28 @@ def load_facts(file: Path) -> Facts:
     except NoFactsError:
         return Facts({}, {})
     return Facts(me.facts, me.places)
+
+
+def load_facts_in_order(file: Path) -> Facts:
+    """Like ``load_facts``, but in the order of the file, for a page that shows them.
+
+    ``load_facts`` always puts the jobs first. A model gets them like that, so this
+    order must not change with your file.
+    """
+    texts, places = load_facts(file)
+    if not texts:
+        return Facts({}, {})
+    ids = _ids_in(parse_toml(file, read_text(file))["facts"])
+    return Facts({fact_id: texts[fact_id] for fact_id in ids}, places)
+
+
+def _ids_in(tables: object) -> Iterator[str]:
+    """``load_facts`` has checked them, so here a table only holds facts or tables."""
+    for name, value in cast(dict[str, object], tables).items():
+        if isinstance(value, dict):
+            yield from _ids_in(value)
+        else:
+            yield name
 
 
 def load_contact(file: Path) -> Contact:

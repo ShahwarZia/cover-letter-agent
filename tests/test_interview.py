@@ -391,10 +391,7 @@ def test_why_an_approval_is_not_possible(api: TestClient, reader: FakeReader) ->
     refused = _approve(api, topic_id, *many)
     assert (refused.status_code, refused.json()) == (
         409,
-        {
-            "detail": "there is room for 60 facts. Approve fewer, or delete old ones "
-            "in your me.toml"
-        },
+        {"detail": "there is room for 60 facts. Add fewer, or delete old ones first"},
     )
 
     me_file().unlink()

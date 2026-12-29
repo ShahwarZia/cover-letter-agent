@@ -337,6 +337,22 @@ def test_decisions_use_my_files_as_they_are_now(
     assert squeezed("030 23125999") in pdf_text(exported)
 
 
+def test_an_approval_after_i_have_corrected_a_fact(
+    my_run_id: str, capsys: Capsys
+) -> None:
+    _change(me_file(), "Von 2019", "Von 2020")
+    assert main(["approve", my_run_id]) == 1
+    out, err = capsys.readouterr()
+    assert out == LETTER
+    assert "your facts have changed, and the check found a new problem" in err
+    assert "\nchanged and loaded again: me.toml\n" in err
+    assert "\nproblem: paragraph 1: the number 2019 is not in any fact" in err
+
+    # It has said already that the file has changed.
+    assert main(["approve", my_run_id]) == 0
+    assert capsys.readouterr() == (f"{_pdf(my_run_id, 'Kim_Beispiel')}\n", "")
+
+
 @pytest.mark.usefixtures("my_files")
 def test_the_model_corrects_a_false_claim(service: FakeService, capsys: Capsys) -> None:
     service.years = [2018]

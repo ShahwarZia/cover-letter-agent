@@ -26,6 +26,7 @@ from cover_letter_agent.inputs.me import (
     NoFactsError,
     TooManyFactsError,
 )
+from cover_letter_agent.inputs.save import UnknownFactError
 from cover_letter_agent.interview.answers import OtherQuestionsError, TopicDoneError
 from cover_letter_agent.interview.topics import UnknownTopicError
 from cover_letter_agent.llm.client import ServiceError
@@ -202,8 +203,7 @@ def add_error_handlers(app: FastAPI) -> None:
     async def too_many_facts(_: Request, exc: TooManyFactsError) -> JSONResponse:
         return _answer(
             409,
-            f"there is room for {MAX_FACTS} facts. Approve fewer, or delete old ones "
-            "in your me.toml",
+            f"there is room for {MAX_FACTS} facts. Add fewer, or delete old ones first",
         )
 
     @app.exception_handler(NoFactsError)
@@ -222,6 +222,10 @@ def add_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(UnknownRunError)
     async def no_letter(_: Request, exc: UnknownRunError) -> JSONResponse:
         return _answer(404, "there is no such letter")
+
+    @app.exception_handler(UnknownFactError)
+    async def no_fact(_: Request, exc: UnknownFactError) -> JSONResponse:
+        return _answer(404, "there is no such fact any more, load your facts again")
 
     @app.exception_handler(UnknownTopicError)
     async def no_topic(_: Request, exc: UnknownTopicError) -> JSONResponse:
