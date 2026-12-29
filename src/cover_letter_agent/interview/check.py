@@ -97,6 +97,8 @@ def in_german(text: str) -> str:
     for name, short in _SHORT_DEGREES.items():
         digits = short.sub(name, digits)
     digits = _DEGREE.sub(lambda found: found.group().capitalize(), digits)
+    # You type "5 jahre", and the check knows only "5 Jahre".
+    digits = re.sub(r"\bjahr(?=e?n?\b)", "Jahr", digits)
     names = {"year": "Jahre", "month": "Monate"}
     digits = _ENGLISH_LENGTH.sub(
         lambda found: f"{found[1]} {names[found[2].lower()]}", digits

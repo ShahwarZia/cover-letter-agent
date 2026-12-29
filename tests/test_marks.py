@@ -83,6 +83,14 @@ def test_what_the_model_has_added_gets_a_mark(
     assert _marks(sentence) == [*marks.items()]
 
 
+@pytest.mark.parametrize("typed", ["5 jahre", "fünf jahre", "seit 5 jahren"])
+def test_a_length_of_time_in_small_letters(typed: str) -> None:
+    said = (f"{typed} erfahrung",)
+    assert _marks("Ich habe fünf Jahre Erfahrung.", None, said) == []
+    [(words, _)] = _marks("Ich habe sieben Jahre Erfahrung.", None, said)
+    assert words == "sieben Jahre"
+
+
 def test_what_i_did_with_others() -> None:
     [mark] = _marks("Ich habe den Chat entwickelt.", said=("den chat mitentwickelt",))
     reason = 'it says "entwickelt", but you said "mitentwickelt"'

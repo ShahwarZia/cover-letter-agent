@@ -131,8 +131,8 @@ def _said(topic: Topic) -> Iterator[str]:
             if topic.kind == "skills":
                 # They come from your profile, and nobody repeats them in the answer.
                 yield question.text
-    if topic.gap:
-        yield topic.gap.time
+    # Not the time of a gap: you haven't said that you did one thing in all of it. So
+    # "Von 04/2020 bis 02/2021 habe ich einen Kurs gemacht" gets a mark.
 
 
 def _answered(topic: Topic, numbers: Sequence[int]) -> tuple[int, ...]:
@@ -151,7 +151,9 @@ def _follow_ups(
     asked = {normalize(question.text) for question in topic.questions}
     new = [question for question in questions if normalize(question) not in asked]
     cv = [station_text(topic.station)] if topic.station else []
-    return usable_questions(new, [*_said(topic), *facts, *cv], MOST_FOLLOW_UPS)
+    # A question may name the time of the gap, like the first one does.
+    gap = [topic.gap.time] if topic.gap else []
+    return usable_questions(new, [*_said(topic), *facts, *cv, *gap], MOST_FOLLOW_UPS)
 
 
 def _prompt(topic: Topic, facts: Sequence[str], places: Sequence[str]) -> str:

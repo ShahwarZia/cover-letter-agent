@@ -183,11 +183,31 @@ async def test_a_topic_without_a_station() -> None:
     [docker, _], _ = await _write(reader, _answered("about_me"))
     assert [mark.words for mark in docker.marks] == ["Docker"]
 
-    reader.sentences = {"facts": [_fact("Von 2020 bis 2021 war ich hier.", 1)]}
+
+@pytest.mark.anyio
+async def test_the_time_of_a_gap_is_nothing_that_i_have_said() -> None:
+    """I did the course only in a part of it."""
+    reader = FakeReader()
+    question = "What did you learn from 04/2020 to 02/2021?"
+    reader.sentences = {
+        "facts": [
+            _fact("Von 2020 bis 2021 war ich hier.", 1),
+            _fact("Ich habe zehn Monate lang geübt.", 1),
+        ],
+        "questions": [question],
+    }
     gap = _answered("gap", Gap(start="04/2020", end="02/2021"))
-    [sentence], _ = await _write(reader, gap)
-    assert sentence.marks == ()
+    [dates, length], follow_ups = await _write(reader, gap)
+    assert [mark.words for mark in dates.marks] == ["2020", "2021"]
+    assert [mark.words for mark in length.marks] == ["zehn Monate"]
     assert "Nothing for this time: von 04/2020 bis 02/2021" in reader.asked[-1]
+    # But the model may name it when it asks back.
+    assert follow_ups == (question,)
+
+    typed = Question(text="What did you do?", answer="kurs von 2020 bis 2021")
+    said = gap.model_copy(update={"questions": (typed,)})
+    [dates, _], _ = await _write(reader, said)
+    assert dates.marks == ()
 
 
 @pytest.mark.anyio
