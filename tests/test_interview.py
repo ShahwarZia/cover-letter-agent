@@ -16,6 +16,8 @@ from cover_letter_agent.api.app import create_app
 from cover_letter_agent.api.errors import BusyError
 from cover_letter_agent.api.interview import ModelAtWork
 from cover_letter_agent.api.sources import my_sources
+from cover_letter_agent.files import NotSavedError
+from cover_letter_agent.inputs.me import load_facts
 from cover_letter_agent.interview.answers import with_answers
 from cover_letter_agent.interview.topics import load_interview, save_interview
 from cover_letter_agent.paths import career_file, interview_file, me_file, profile_file
@@ -265,3 +267,172 @@ def test_an_answer_that_i_change_meanwhile(api: TestClient, reader: FakeReader) 
     topic = _write(api, topic_id).json()
     assert topic["questions"][0]["answer"] == "for a game"
     assert topic["sentences"] == []
+
+
+WORK = {"kind": "work", "employer": "Muster Web GmbH"}
+
+
+def _approve(api: TestClient, topic_id: str, *facts: dict[str, object]) -> Response:
+    return api.post(f"/interview/topics/{topic_id}/approve", json={"facts": facts})
+
+
+def _skip(api: TestClient, topic_id: str, skipped: bool) -> Response:
+    url = f"/interview/topics/{topic_id}/skip"
+    return api.post(url, json={"skipped": skipped})
+
+
+def _with_sentences(api: TestClient, reader: FakeReader) -> str:
+    """The ID of a topic whose sentences I can approve."""
+    topic_id: str = _topic(api)["id"]
+    _type(api, topic_id, "Vertraulich")
+    reader.sentences = SENTENCES
+    _write(api, topic_id)
+    return topic_id
+
+
+DONE = {"detail": "this topic is done, bring it back to add something"}
+
+
+def test_from_sentences_to_facts(api: TestClient, reader: FakeReader) -> None:
+    topic_id = _with_sentences(api, reader)
+    before = load_facts(me_file()).texts
+    highest = max(int(fact_id[1:]) for fact_id in before)
+    ids = [f"F{highest + 1}", f"F{highest + 2}"]
+    facts: list[dict[str, object]] = [
+        {"text": " Ich habe Rust\nbenutzt. ", "place": WORK},
+        {"text": "Ich lerne gern.", "place": {"kind": "about_me"}},
+    ]
+    answer = _approve(api, topic_id, *facts)
+    assert (answer.status_code, answer.json()) == (200, {"ids": ids})
+    texts, places = load_facts(me_file())
+    assert texts == before | dict(
+        zip(ids, ["Ich habe Rust benutzt.", "Ich lerne gern."], strict=True)
+    )
+    assert places[ids[0]].employer == "Muster Web GmbH"
+    assert places[ids[1]].kind == "about_me"
+
+    # Only the facts stay, not even the question that the model has asked back.
+    topic = _saved(api, topic_id)
+    assert (topic["state"], topic["sentences"]) == ("done", [])
+    assert [(q["text"], q["answer"]) for q in topic["questions"]] == [(QUESTION, "")]
+    assert "Vertraulich" not in interview_file().read_text("utf-8")
+
+    # A second click, and an old tab that still has my answer.
+    for again in (_approve(api, topic_id, *facts), _type(api, topic_id, "x")):
+        assert (again.status_code, again.json()) == (409, DONE)
+    assert _write(api, topic_id).status_code == 409
+    assert load_facts(me_file()).texts == texts
+
+
+def test_done_without_a_fact(api: TestClient) -> None:
+    topic_id = _topic(api)["id"]
+    me_file().unlink()  # not even this is needed
+    assert _approve(api, topic_id).json() == {"ids": []}
+    assert _saved(api, topic_id)["state"] == "done"
+    assert not me_file().exists()
+
+
+def test_a_crash_between_the_two_files_writes_nothing_twice(
+    api: TestClient, reader: FakeReader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The facts are saved and my answers are still there. So I click again."""
+    topic_id = _with_sentences(api, reader)
+    fact: dict[str, object] = {"text": "Ich habe Rust benutzt.", "place": WORK}
+
+    def full(*_: object) -> None:
+        raise NotSavedError("your interview", "the disk is full")
+
+    with monkeypatch.context() as patched:
+        patched.setattr("cover_letter_agent.api.interview.save_interview", full)
+        assert _approve(api, topic_id, fact).status_code == 500
+    texts = load_facts(me_file()).texts
+    [written] = [i for i, text in texts.items() if text == "Ich habe Rust benutzt."]
+    assert _saved(api, topic_id)["state"] == "open"
+
+    assert _approve(api, topic_id, fact).json() == {"ids": [written]}
+    assert load_facts(me_file()).texts == texts
+    assert _saved(api, topic_id)["state"] == "done"
+
+
+@pytest.mark.parametrize(
+    "fact",
+    [
+        {"text": " ", "place": WORK},
+        {"text": "x" * 401, "place": WORK},
+        {"text": "Geheim", "place": {"kind": "work"}},
+        {"text": "Geheim", "place": {"kind": "education", "employer": "Geheim"}},
+    ],
+)
+def test_what_cant_be_a_fact(api: TestClient, fact: dict[str, object]) -> None:
+    topic_id = _topic(api)["id"]
+    before = me_file().read_bytes()
+    answer = _approve(api, topic_id, fact)
+    assert answer.status_code == 422
+    assert "Geheim" not in answer.text
+    assert me_file().read_bytes() == before
+    assert _saved(api, topic_id)["state"] == "open"
+
+
+def test_why_an_approval_is_not_possible(api: TestClient, reader: FakeReader) -> None:
+    topic_id = _with_sentences(api, reader)
+    fact: dict[str, object] = {"text": "Ich habe Rust benutzt.", "place": WORK}
+    assert _approve(api, "x", fact).status_code == 404
+
+    model_at_work: ModelAtWork = cast(FastAPI, api.app).state.model_at_work
+    with model_at_work.on(topic_id):
+        assert _approve(api, topic_id, fact).status_code == 409
+
+    phone = api.get("/contact").json()["phone"]
+    refused = _approve(api, topic_id, fact | {"text": f"Ruf an: {phone}"})
+    assert refused.status_code == 409
+    assert refused.json()["detail"].startswith("your sentence holds your contact")
+
+    many = [fact | {"text": f"Ich habe {number} Apps gebaut."} for number in range(60)]
+    refused = _approve(api, topic_id, *many)
+    assert (refused.status_code, refused.json()) == (
+        409,
+        {
+            "detail": "there is room for 60 facts. Approve fewer, or delete old ones "
+            "in your me.toml"
+        },
+    )
+
+    me_file().unlink()
+    assert _approve(api, topic_id, fact).json() == {
+        "detail": "there are no contact details yet, save them first"
+    }
+    # After all of this, nothing is lost.
+    assert _saved(api, topic_id)["questions"][0]["answer"] == "Vertraulich"
+
+
+def test_skip_a_topic_and_bring_it_back(api: TestClient) -> None:
+    topic_id = _topic(api)["id"]
+    before = _type(api, topic_id, "for a fast import").json()
+    skipped = _skip(api, topic_id, True)
+    assert skipped.json() == before | {"state": "skipped"}
+    assert skipped.json() == _saved(api, topic_id)
+    assert _skip(api, topic_id, False).json() == before
+    assert _skip(api, "x", True).status_code == 404
+
+
+def test_bring_back_what_is_done(api: TestClient) -> None:
+    """Then I can add something. My old answers are gone."""
+    topic_id = _topic(api)["id"]
+    _type(api, topic_id, "for a fast import")
+    _approve(api, topic_id)
+    refused = _skip(api, topic_id, True)
+    assert (refused.status_code, refused.json()) == (409, DONE)
+    topic = _skip(api, topic_id, False).json()
+    assert topic["state"] == "open"
+    assert topic["questions"][0]["answer"] == ""
+    assert _type(api, topic_id, "for a game").status_code == 200
+
+
+@pytest.mark.parametrize("action", ["approve", "skip"])
+def test_another_website_cant_change_a_topic(api: TestClient, action: str) -> None:
+    topic_id = _topic(api)["id"]
+    body = json.dumps({"facts": [], "skipped": True})
+    url = f"/interview/topics/{topic_id}/{action}"
+    answer = api.post(url, content=body, headers={"Content-Type": "text/plain"})
+    assert answer.status_code == 422
+    assert _saved(api, topic_id)["state"] == "open"

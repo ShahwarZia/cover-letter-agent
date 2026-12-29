@@ -1,6 +1,7 @@
 """The interview as it is saved: its topics, their questions, and your answers."""
 
 import secrets
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -11,6 +12,8 @@ from cover_letter_agent.inputs.me import Place
 from cover_letter_agent.interview.career import Station
 
 type TopicKind = Literal["about_me", "station", "gap", "skills"]
+# "done": you have approved its sentences, or said that none of them is a fact.
+type TopicState = Literal["open", "done", "skipped"]
 
 
 # In all of these, a new field needs a default, and none is renamed: they are saved.
@@ -21,6 +24,7 @@ class _Saved(BaseModel):
 class Question(_Saved):
     text: str
     answer: str = ""  # as you have typed it
+    follow_up: bool = False  # the model has asked back, so it can quote your answer
 
 
 class Gap(_Saved):
@@ -64,11 +68,30 @@ class Topic(_Saved):
     questions: tuple[Question, ...] = ()
     sentences: tuple[Sentence, ...] = ()
     asked_back: bool = False  # the model may do this once
+    state: TopicState = "open"
 
     @property
     def is_answered(self) -> bool:
         """At least one question."""
         return any(question.answer for question in self.questions)
+
+    @property
+    def is_done(self) -> bool:
+        return self.state == "done"
+
+    @property
+    def is_begun(self) -> bool:
+        """You have typed something, or you are done with it. So a new CV must not ask
+        all of it again."""
+        return self.is_answered or self.is_done
+
+    def with_more(self, new: Sequence[Question]) -> Topic:
+        """After a new CV. A topic that is done opens again, only with what is new."""
+        if not self.is_done:
+            return self.model_copy(update={"questions": (*self.questions, *new)})
+        if not new:
+            return self
+        return self.model_copy(update={"questions": tuple(new), "state": "open"})
 
 
 class Interview(_Saved):

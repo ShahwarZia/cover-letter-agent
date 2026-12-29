@@ -15,7 +15,7 @@ from cover_letter_agent.inputs.me import (
     load_contact,
     load_facts,
 )
-from cover_letter_agent.inputs.save import add_facts, save_contact
+from cover_letter_agent.inputs.save import add_facts, add_new_facts, save_contact
 
 CONTACT = Contact(
     name="Mara Beispiel",
@@ -90,6 +90,21 @@ def test_an_id_never_gets_another_text(file: Path) -> None:
     assert add_facts([(ABOUT_ME, "z"), (STUDIES, "z")], file) == ["F121", "F122"]
 
 
+def test_the_same_facts_twice_are_there_once(file: Path) -> None:
+    file.write_text(f'{HEAD}[facts.about_me]\nF7 = "x"\n', "utf-8")
+    # The same words at another place are another fact.
+    facts = [(STUDIES, "x"), (ABOUT_ME, "x"), (STUDIES, "y"), (STUDIES, "x")]
+    assert add_new_facts(facts, file) == ["F8", "F7", "F9", "F8"]
+    after = file.read_text("utf-8")
+    assert add_new_facts(facts, file) == ["F8", "F7", "F9", "F8"]
+    assert file.read_text("utf-8") == after
+
+
+def test_no_new_fact_needs_no_file(file: Path) -> None:
+    assert add_new_facts([], file) == []
+    assert not file.exists()
+
+
 COMMENTS = f"""\
 # My own file
 {HEAD}
@@ -147,7 +162,7 @@ def test_a_file_from_a_windows_editor(file: Path) -> None:
     [
         ([(STUDIES, "x" * 401)], "facts.F2: String should have at most 400 characters"),
         ([(STUDIES, " ")], "facts.F2: is empty"),
-        ([(STUDIES, "x")] * 60, "facts: Dictionary should have at most 60 items"),
+        ([(STUDIES, "x")] * 60, "more than 60 facts"),
     ],
 )
 def test_a_file_that_wouldnt_load_replaces_nothing(

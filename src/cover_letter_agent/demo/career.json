@@ -1,0 +1,37 @@
+{
+  "stations": [
+    {
+      "kind": "work",
+      "title": "Softwareentwicklerin",
+      "place": "Muster Praxissoftware GmbH",
+      "time": "03/2021 – 06/2026",
+      "lines": [
+        "Kalender für Arztpraxen (Vue 3, TypeScript)",
+        "Suche nach Patienten (PostgreSQL)",
+        "Automatische Tests im Browser (Playwright)",
+        "Einarbeitung von zwei Werkstudenten"
+      ]
+    },
+    {
+      "kind": "education",
+      "title": "B.Sc. Medieninformatik",
+      "place": "Muster Hochschule Berlin",
+      "time": "10/2017 – 02/2021",
+      "lines": ["Bachelorarbeit: Formulare im Internet für Menschen mit einer Sehschwäche"]
+    },
+    {
+      "kind": "own_project",
+      "title": "Rechnungsleser",
+      "place": "",
+      "time": "",
+      "lines": ["Liest Rechnungen als PDF und schreibt die Beträge in eine Tabelle (Python)"]
+    },
+    {
+      "kind": "own_project",
+      "title": "Rezepte-App",
+      "place": "",
+      "time": "",
+      "lines": ["Rechnet Rezepte auf die Zahl der Personen um (Vue 3, TypeScript)"]
+    }
+  ]
+}

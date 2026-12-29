@@ -5,9 +5,16 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from cover_letter_agent.demo.files import ME_FILE, PROFILE_FILE, SIGNATURE_FILE
+from cover_letter_agent.demo.files import (
+    CAREER_FILE,
+    INTERVIEW_FILE,
+    ME_FILE,
+    PROFILE_FILE,
+    SIGNATURE_FILE,
+)
 from cover_letter_agent.events import Report
 from cover_letter_agent.found_jobs import FoundJobs
+from cover_letter_agent.interview.topics import Interview, save_interview
 from cover_letter_agent.paths import Files
 from cover_letter_agent.workflow.runs import LetterRuns, open_runs
 from cover_letter_agent.writer.types import PickWriter
@@ -48,9 +55,14 @@ async def open_demo_files() -> AsyncGenerator[Files]:
     Her own files belong to the program, and nothing may write into them.
     """
     with TemporaryDirectory(prefix=_PREFIX) as folder:
+        interview = Path(folder) / INTERVIEW_FILE.name
+        # Not a plain copy: the topics in that file have no IDs, and each demo gives
+        # them new ones.
+        template = Interview.model_validate_json(INTERVIEW_FILE.read_bytes())
+        save_interview(template, interview)
         yield Files(
             profile=PROFILE_FILE.copy_into(folder),
             me=ME_FILE.copy_into(folder),
-            career=Path(folder) / "career.json",
-            interview=Path(folder) / "interview.json",
+            career=CAREER_FILE.copy_into(folder),
+            interview=interview,
         )

@@ -3,13 +3,20 @@
 No chat: each message would cost a request, and a free key allows only a few a day.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, StringConstraints
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+)
+from pydantic_core import PydanticCustomError
 
 from cover_letter_agent.api.errors import (
     BusyError,
@@ -18,8 +25,22 @@ from cover_letter_agent.api.errors import (
     Problem,
 )
 from cover_letter_agent.api.jobs import MyFiles, MyProfile, MySources
-from cover_letter_agent.inputs.me import NoContactError, load_contact, load_facts
-from cover_letter_agent.interview.answers import with_answers, with_sentences
+from cover_letter_agent.inputs.me import (
+    MAX_FACTS,
+    Fact,
+    NoContactError,
+    Place,
+    load_contact,
+    load_facts,
+)
+from cover_letter_agent.inputs.save import add_new_facts
+from cover_letter_agent.interview.answers import (
+    TopicDoneError,
+    when_done,
+    when_skipped,
+    with_answers,
+    with_sentences,
+)
 from cover_letter_agent.interview.career import load_career
 from cover_letter_agent.interview.prepare import Known, prepare
 from cover_letter_agent.interview.sentences import Context, write_sentences
@@ -64,6 +85,42 @@ class Answers(BaseModel):
     answers: list[
         Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_ANSWER)]
     ]
+
+
+def _in_one_line(text: str) -> str:
+    """The model gets one line for each fact."""
+    return " ".join(text.split())
+
+
+def _real_place(place: Place) -> Place:
+    if (place.kind == "work") != bool(place.employer):
+        raise PydanticCustomError("place", "a job needs an employer, the rest has none")
+    return place
+
+
+class NewFact(BaseModel):
+    """A sentence as you want it, and where it belongs."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    text: Annotated[Fact, AfterValidator(_in_one_line)]
+    place: Annotated[Place, AfterValidator(_real_place)]
+
+
+class Approval(BaseModel):
+    """The sentences that are true. With none, the topic is done without a fact."""
+
+    facts: list[NewFact] = Field(max_length=MAX_FACTS)
+
+
+class FactIds(BaseModel):
+    """One for each sentence, in their order. An old one if it was a fact already."""
+
+    ids: list[str]
+
+
+class Skip(BaseModel):
+    skipped: bool  # False brings the topic back, also one that is done
 
 
 def _model_at_work(request: Request) -> ModelAtWork:
@@ -124,7 +181,7 @@ async def put_answers(topic_id: str, new: Answers, files: MyFiles) -> Topic:
     """
     interview = load_interview(files.interview)
     topic = with_answers(interview.topic(topic_id), new.answers)
-    _refuse_contact_details(topic, files)
+    _refuse_contact_details("your answer", new.answers, files)
     save_interview(interview.replace(topic), files.interview)
     return topic
 
@@ -155,7 +212,8 @@ async def write_topic(
     if not before.is_answered:
         raise NoAnswerError
     # Again, because your contact details can be other ones since you typed this.
-    _refuse_contact_details(before, files)
+    answers = [question.answer for question in before.questions]
+    _refuse_contact_details("your answer", answers, files)
     context = Context(interview, profile, load_facts(files.me))
     with model_at_work.on(topic_id):
         reader = sources.pick_reader()
@@ -167,10 +225,58 @@ async def write_topic(
     return topic
 
 
-def _refuse_contact_details(topic: Topic, files: Files) -> None:
+@router.post(
+    "/topics/{topic_id}/approve",
+    responses={
+        404: {"model": Problem},
+        409: {"model": Problem},
+        500: {"model": Problem},
+    },
+)
+async def approve_topic(
+    topic_id: str, approval: Approval, files: MyFiles, model_at_work: MyModelAtWork
+) -> FactIds:
+    """Writes the sentences into your ``me.toml``, so the next letter can use them.
+
+    After that, the topic is done, and what you have typed there is deleted.
+    """
+    # Not while the model writes: it would put new sentences into a topic that is done.
+    with model_at_work.on(topic_id):
+        interview = load_interview(files.interview)
+        topic = interview.topic(topic_id)
+        if topic.is_done:
+            raise TopicDoneError
+        # Each letter sends your facts to a model.
+        texts = [fact.text for fact in approval.facts]
+        _refuse_contact_details("your sentence", texts, files)
+        # First the facts. If the second file can't be saved, your answers are still
+        # there, and the next click finds the facts and doesn't write them again.
+        facts = [(fact.place, fact.text) for fact in approval.facts]
+        ids = add_new_facts(facts, files.me)
+        save_interview(interview.replace(when_done(topic)), files.interview)
+    return FactIds(ids=ids)
+
+
+@router.post(
+    "/topics/{topic_id}/skip",
+    responses={
+        404: {"model": Problem},
+        409: {"model": Problem},
+        500: {"model": Problem},
+    },
+)
+async def skip_topic(topic_id: str, skip: Skip, files: MyFiles) -> Topic:
+    """Skips a topic or brings it back. What you have typed there stays."""
+    interview = load_interview(files.interview)
+    topic = when_skipped(interview.topic(topic_id), skipped=skip.skipped)
+    save_interview(interview.replace(topic), files.interview)
+    return topic
+
+
+def _refuse_contact_details(where: str, texts: Sequence[str], files: Files) -> None:
     try:
         contact = load_contact(files.me)
     except NoContactError:
         return  # then nobody knows them
-    for question in topic.questions:
-        refuse_contact_details("your answer", question.answer, [contact])
+    for text in texts:
+        refuse_contact_details(where, text, [contact])

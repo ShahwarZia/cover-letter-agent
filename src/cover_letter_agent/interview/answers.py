@@ -1,4 +1,4 @@
-"""Puts your answers and the new sentences into a topic."""
+"""What happens to a topic: your answers, the new sentences, and its end."""
 
 from collections.abc import Sequence
 
@@ -13,12 +13,22 @@ class OtherQuestionsError(Exception):
         super().__init__("this topic has other questions now, load it again")
 
 
+class TopicDoneError(Exception):
+    """You have approved it already, for example with the first of two clicks."""
+
+    def __init__(self) -> None:
+        super().__init__("this topic is done, bring it back to add something")
+
+
 def with_answers(topic: Topic, answers: Sequence[str]) -> Topic:
     """One answer for each question, in their order. An empty one takes it back.
 
     A sentence goes if one of its answers is another one now. Raises
-    ``OtherQuestionsError``.
+    ``OtherQuestionsError``, or ``TopicDoneError``: an old tab must not bring back the
+    answers that the approval has deleted.
     """
+    if topic.is_done:
+        raise TopicDoneError
     if len(answers) != len(topic.questions):
         raise OtherQuestionsError
     questions = tuple(
@@ -34,7 +44,9 @@ def with_sentences(now: Topic, before: Topic, written: Written) -> Topic:
 
     You can have changed an answer while it was writing.
     """
-    follow_ups = tuple(Question(text=text) for text in written.follow_ups)
+    follow_ups = tuple(
+        Question(text=text, follow_up=True) for text in written.follow_ups
+    )
     return now.model_copy(
         update={
             "sentences": _still_true(
@@ -44,6 +56,37 @@ def with_sentences(now: Topic, before: Topic, written: Written) -> Topic:
             "asked_back": now.asked_back or bool(follow_ups),
         }
     )
+
+
+def when_done(topic: Topic) -> Topic:
+    """Only your facts stay, and they are in ``me.toml``.
+
+    Your answers, the sentences and the questions that the model has asked back are
+    deleted.
+    """
+    return topic.model_copy(
+        update={
+            "state": "done",
+            "questions": tuple(
+                Question(text=question.text)
+                for question in topic.questions
+                if not question.follow_up
+            ),
+            "sentences": (),
+            "asked_back": False,
+        }
+    )
+
+
+def when_skipped(topic: Topic, *, skipped: bool) -> Topic:
+    """Your answers stay, so nothing is lost if you bring it back.
+
+    You can also bring back a topic that is done. Raises ``TopicDoneError`` if you skip
+    one.
+    """
+    if skipped and topic.is_done:
+        raise TopicDoneError
+    return topic.model_copy(update={"state": "skipped" if skipped else "open"})
 
 
 def _still_true(

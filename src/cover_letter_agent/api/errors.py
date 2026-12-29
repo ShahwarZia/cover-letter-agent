@@ -19,8 +19,14 @@ from cover_letter_agent.export.pdf import ExportError
 from cover_letter_agent.files import NotSavedError
 from cover_letter_agent.inputs.job import JobBoardError, JobError, JobGoneError
 from cover_letter_agent.inputs.load import NoProfileError
-from cover_letter_agent.inputs.me import MeError, NoContactError, NoFactsError
-from cover_letter_agent.interview.answers import OtherQuestionsError
+from cover_letter_agent.inputs.me import (
+    MAX_FACTS,
+    MeError,
+    NoContactError,
+    NoFactsError,
+    TooManyFactsError,
+)
+from cover_letter_agent.interview.answers import OtherQuestionsError, TopicDoneError
 from cover_letter_agent.interview.topics import UnknownTopicError
 from cover_letter_agent.llm.client import ServiceError
 from cover_letter_agent.llm.settings import SettingsError
@@ -191,7 +197,15 @@ def add_error_handlers(app: FastAPI) -> None:
         logger.warning("%s", exc)
         return _answer(409, "your me.toml can't be used, the terminal says why")
 
-    # The next two are no mistakes in the file. Something is only not there yet.
+    # The next three are no mistakes in the file.
+    @app.exception_handler(TooManyFactsError)
+    async def too_many_facts(_: Request, exc: TooManyFactsError) -> JSONResponse:
+        return _answer(
+            409,
+            f"there is room for {MAX_FACTS} facts. Approve fewer, or delete old ones "
+            "in your me.toml",
+        )
+
     @app.exception_handler(NoFactsError)
     async def no_facts(_: Request, exc: NoFactsError) -> JSONResponse:
         return _answer(409, "there are no facts yet, and a letter needs at least one")
@@ -235,6 +249,7 @@ def add_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(NotReviewedError)
     @app.exception_handler(OtherQuestionsError)
     @app.exception_handler(OutdatedError)
+    @app.exception_handler(TopicDoneError)
     async def not_possible_now(_: Request, exc: Exception) -> JSONResponse:
         return _answer(409, str(exc))
 

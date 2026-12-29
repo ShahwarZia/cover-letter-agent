@@ -32,8 +32,9 @@ def _not_empty(text: str) -> str:
 type ContactText = Annotated[
     str, StringConstraints(max_length=100), AfterValidator(_not_empty)
 ]
-# Three digits, although there are at most 60 facts: a new one always gets the next ID,
-# also if you have deleted older ones.
+MAX_FACTS = 60  # a writer gets all of them for each letter
+# Three digits, although there are fewer facts: a new one always gets the next ID, also
+# if you have deleted older ones.
 type FactId = Annotated[str, StringConstraints(pattern=r"^F[1-9][0-9]{0,2}$")]
 MAX_FACT = 400  # characters
 type Fact = Annotated[
@@ -90,7 +91,7 @@ class Me(_Table):
     """What a run saves. The file itself has the shape of ``_MeFile``."""
 
     contact: Contact
-    facts: dict[FactId, Fact] = Field(min_length=1, max_length=60)
+    facts: dict[FactId, Fact] = Field(min_length=1, max_length=MAX_FACTS)
     places: dict[str, Place] = {}  # by fact ID, empty in a run from before this field
 
 
@@ -164,6 +165,10 @@ class NoFactsError(MeError):
 
 class NoContactError(MeError):
     """Your contact details aren't there yet. No file, or no ``[contact]`` in it."""
+
+
+class TooManyFactsError(MeError):
+    """The file is fine, but it has no room for the new facts."""
 
 
 class Facts(NamedTuple):

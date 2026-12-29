@@ -13,10 +13,12 @@ from tomlkit.items import Comment, InlineTable, Table
 
 from cover_letter_agent.files import write_text
 from cover_letter_agent.inputs.me import (
+    MAX_FACTS,
     Contact,
     Facts,
     MeError,
     Place,
+    TooManyFactsError,
     load_contact,
     load_facts,
     parse_toml,
@@ -50,15 +52,32 @@ def save_contact(contact: Contact, file: Path) -> None:
     _replace(file, document, contact, None)
 
 
+def add_new_facts(facts: Sequence[tuple[Place, str]], file: Path) -> list[str]:
+    """Answers with one ID for each. What is a fact already keeps its ID.
+
+    So the same sentences twice add nothing, for example if the PC has stopped after
+    they were written. Raises the errors of ``add_facts``.
+    """
+    old = load_facts(file)
+    ids = {(old.places[fact_id], text): fact_id for fact_id, text in old.texts.items()}
+    new = [fact for fact in dict.fromkeys(facts) if fact not in ids]
+    if new:
+        ids |= zip(new, add_facts(new, file), strict=True)
+    return [ids[fact] for fact in facts]
+
+
 def add_facts(facts: Sequence[tuple[Place, str]], file: Path) -> list[str]:
     """Answers with the new IDs. They go on after the highest one, because a saved
     letter names its facts by ID.
 
-    Raises ``MeError`` or ``NotSavedError``. Then your file is as it was.
+    Raises ``MeError``, its ``TooManyFactsError`` or ``NotSavedError``. Then your file
+    is as it was.
     """
     facts = [(place, text.strip()) for place, text in facts]  # load_facts does it too
     contact = load_contact(file)
     texts, places = load_facts(file)
+    if len(texts) + len(facts) > MAX_FACTS:
+        raise TooManyFactsError(f"{file}: more than {MAX_FACTS} facts")
     document = _document(file)
     if "facts" not in document:
         document["facts"] = tomlkit.table(is_super_table=True)

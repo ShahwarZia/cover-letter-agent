@@ -9,6 +9,7 @@ from reader import FakeReader
 
 from cover_letter_agent.files import NotSavedError
 from cover_letter_agent.inputs.me import Facts, Place
+from cover_letter_agent.interview.answers import when_done, when_skipped
 from cover_letter_agent.interview.career import Career, Station
 from cover_letter_agent.interview.prepare import Known, prepare
 from cover_letter_agent.interview.topics import (
@@ -298,6 +299,73 @@ async def test_a_gap_that_has_an_end_now(file: Path) -> None:
     assert closed.gap is not None
     assert closed.gap.end == "10/2026"
     assert _texts(closed) == ["What have you done since 07/2026?"]
+
+
+def _finish(file: Path, topic: Topic) -> None:
+    """As an approval does it."""
+    interview = load_interview(file)
+    save_interview(interview.replace(when_done(interview.topic(topic.id))), file)
+
+
+async def test_nobody_asks_again_what_is_done(file: Path) -> None:
+    career = Career(stations=(SHOP, KALENDER))
+    before = await _prepare(file, _reader(["A?"], ["B?"]), career, skills=["Docker"])
+    for topic in before.topics:
+        _finish(file, topic)
+    done = load_interview(file)
+    assert {topic.state for topic in done.topics} == {"done"}
+    reader = _reader()
+    assert await _prepare(file, reader, career, skills=["Docker"]) == done
+
+    # A line less is nothing new either, and a gap that has an end now stays done.
+    less = KALENDER.model_copy(update={"lines": KALENDER.lines[:1]})
+    new_job = Station(kind="work", title="Neu", time="seit 11/2026")
+    career = Career(stations=(SHOP, less, new_job))
+    after = await _prepare(file, reader, career, skills=["Docker"])
+    states = {topic.id: topic.state for topic in after.topics}
+    assert all(states[topic.id] == "done" for topic in done.topics)
+    [asked] = reader.asked
+    assert KALENDER.title not in asked
+
+
+async def test_a_new_line_opens_a_topic_again(file: Path) -> None:
+    before = await _prepare(file, _reader(["Wofür?"]), Career(stations=(KALENDER,)))
+    topic = _topic(before, KALENDER.title)
+    _finish(file, topic)
+    longer = KALENDER.model_copy(update={"lines": (*KALENDER.lines, "Chat")})
+
+    # The model has no question about it, so there is nothing to do.
+    career = Career(stations=(longer,))
+    after = await _prepare(file, _reader(), career)
+    assert _topic(after, KALENDER.title).state == "done"
+
+    career = Career(
+        stations=(longer.model_copy(update={"lines": (*longer.lines, "Suche")}),)
+    )
+    reader = _reader(["Wofür war die Suche?"])
+    opened = _topic(await _prepare(file, reader, career), KALENDER.title)
+    assert (opened.id, opened.state) == (topic.id, "open")
+    # What I have approved is a fact now, so its question doesn't come back.
+    assert _texts(opened) == ["Wofür war die Suche?"]
+    [asked] = reader.asked
+    assert "- Suche" in asked
+    assert "- Chat" not in asked
+
+
+async def test_a_new_skill_opens_the_skills_again(file: Path) -> None:
+    before = await _prepare(file, _reader(), skills=["Docker", "Linux"])
+    _finish(file, before.topics[-1])
+    after = await _prepare(file, _reader(), skills=["Docker", "Linux", "Redis"])
+    assert after.topics[-1].state == "open"
+    assert _texts(after.topics[-1]) == ["Where did you use Redis?"]
+
+
+async def test_a_topic_that_i_skip_stays_skipped(file: Path) -> None:
+    before = await _prepare(file, _reader())
+    topic = when_skipped(_topic(before, APP.title), skipped=True)
+    save_interview(before.replace(topic), file)
+    after = await _prepare(file, _reader())
+    assert _topic(after, APP.title) == topic
 
 
 async def test_two_stations_with_the_same_title_keep_their_own_topic(

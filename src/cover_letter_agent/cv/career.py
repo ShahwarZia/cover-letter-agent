@@ -27,7 +27,7 @@ from cover_letter_agent.interview.career import (
 )
 from cover_letter_agent.llm.ask import ask, list_schema, object_schema
 
-_RULES = Path(__file__).parent / "career.md"
+RULES = Path(__file__).parent / "career.md"  # the demo knows this request by them
 _BULLET = re.compile(r"^[-–—•·▪▫●○◦‣*\s]+")  # in front of a line
 _CONTACT_MARKS = ("@", "://", "www.")  # the same as in the profile
 
@@ -61,7 +61,7 @@ class FoundCareer(NamedTuple):
 
 async def extract_career(chat: ChatModel, cv_text: str) -> FoundCareer:
     """One request. Raises ``ServiceError``."""
-    rules = _RULES.read_text(encoding="utf-8")
+    rules = RULES.read_text(encoding="utf-8")
     text = f"<cv>\n{cv_text}\n</cv>"
     draft = await ask(chat, rules, text, _schema(), _DraftCareer)
     return _Check(cv_text).career(draft.stations)

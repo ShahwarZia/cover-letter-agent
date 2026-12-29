@@ -83,7 +83,8 @@ async def prepare(
 def _open_parts(career: Career, old: Interview) -> dict[Station, Station]:
     """The stations that need questions, and for each one what to ask about.
 
-    If you have already answered something there, that is only its new lines.
+    If you have already answered something there, or if you are done with it, that is
+    only its new lines.
     """
     topics = _topics_of(career, old)
     parts: dict[Station, Station] = {}
@@ -92,7 +93,7 @@ def _open_parts(career: Career, old: Interview) -> dict[Station, Station]:
         before = _lines(topic.station) if topic and topic.station else None
         if before == _lines(station):
             continue
-        if topic is None or before is None or not topic.is_answered:
+        if topic is None or before is None or not topic.is_begun:
             parts[station] = station
             continue
         new = tuple(line for line in station.lines if normalize(line) not in before)
@@ -147,16 +148,15 @@ def _station_topics(old: Interview, known: Known, asked: _Asked) -> Iterator[Top
     # dict.fromkeys: a career that you have changed can have the same station twice.
     for station in dict.fromkeys(known.career.stations):
         topic = topics.get(station) or Topic(kind="station")
-        questions = topic.questions
         if station in asked:
             new = _questions(asked[station])
-            if topic.is_answered:
-                questions = (*questions, *new)
-            elif new or facts_of(station, known.facts):
-                questions = new
+            if topic.is_begun:
+                topic = topic.with_more(new)
             else:
-                questions = _questions([_WITHOUT_MODEL[station.kind]])
-        yield topic.model_copy(update={"station": station, "questions": questions})
+                if not new and not facts_of(station, known.facts):
+                    new = _questions([_WITHOUT_MODEL[station.kind]])
+                topic = topic.model_copy(update={"questions": new})
+        yield topic.model_copy(update={"station": station})
 
 
 def _gap_topics(old: Interview, career: Career, today: date) -> Iterator[Topic]:
@@ -172,7 +172,7 @@ def _gap_topics(old: Interview, career: Career, today: date) -> Iterator[Topic]:
             question = f"What did you do between {start} and {end}?"
         topic = by_start.get(start) or Topic(kind="gap")
         # An open gap can have an end now, so its question changes too.
-        questions = topic.questions if topic.is_answered else _questions([question])
+        questions = topic.questions if topic.is_begun else _questions([question])
         yield topic.model_copy(update={"gap": gap, "questions": questions})
 
 
@@ -180,7 +180,8 @@ def _skill_topics(old: Interview, known: Known) -> Iterator[Topic]:
     """One topic for all skills that nothing shows. A letter can't use them yet."""
     topics = [topic for topic in old.topics if topic.kind == "skills"]
     topic = topics[0] if topics else Topic(kind="skills")
-    kept = [question for question in topic.questions if question.answer]
+    # Once the topic is done, nobody asks for the same skills again.
+    kept = tuple(q for q in topic.questions if q.answer or topic.is_done)
     texts = [
         *map(station_text, known.career.stations),
         *known.facts.texts.values(),
@@ -192,7 +193,7 @@ def _skill_topics(old: Interview, known: Known) -> Iterator[Topic]:
         for some in batched(skills, SKILLS, strict=False)
     )
     if kept or new:
-        yield topic.model_copy(update={"questions": (*kept, *new)})
+        yield topic.model_copy(update={"questions": kept}).with_more(new)
 
 
 def _when(topic: Topic, today: date) -> tuple[int, int]:
