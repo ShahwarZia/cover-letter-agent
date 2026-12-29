@@ -3,6 +3,7 @@ damaged one."""
 
 import logging
 import os
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 
@@ -60,15 +61,20 @@ def write_json(file: Path, content: BaseModel, what: str) -> None:
     write_text(file, content.model_dump_json(), what)
 
 
-def write_text(file: Path, text: str, what: str) -> None:
+def write_text(
+    file: Path, text: str, what: str, check: Callable[[Path], object] | None = None
+) -> None:
     """First a new file, then the exchange. So a crash never leaves half a file.
 
-    Raises ``NotSavedError``.
+    ``check`` gets the new file. If it raises an error, your old file stays. Raises
+    ``NotSavedError``.
     """
     new = file.with_suffix(".new")
     try:
         file.parent.mkdir(parents=True, exist_ok=True)
         new.write_text(text, encoding="utf-8")
+        if check is not None:
+            check(new)
         os.replace(new, file)
     except OSError as exc:
         reason = f"{file}: cannot write the file ({exc.strerror})"

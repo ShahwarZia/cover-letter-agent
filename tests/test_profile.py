@@ -80,7 +80,7 @@ def test_without_any_name_it_asks_for_one(
     answer = _upload(api, CV.encode())
     assert answer.status_code == 409
     assert answer.json() == {"detail": "say your name, so that the app can hide it"}
-    assert caplog.messages == [f"{me_file()}: No such file or directory"]
+    assert caplog.messages == [f"{me_file()}: there are no contact details yet"]
     assert _visible(_upload(api, CV.encode(), name="Mara Beispiel")).startswith("█ █")
 
 

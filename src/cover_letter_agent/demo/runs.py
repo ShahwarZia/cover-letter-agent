@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from cover_letter_agent.demo.files import PROFILE_FILE, SIGNATURE_FILE
+from cover_letter_agent.demo.files import ME_FILE, PROFILE_FILE, SIGNATURE_FILE
 from cover_letter_agent.events import Report
 from cover_letter_agent.found_jobs import FoundJobs
 from cover_letter_agent.paths import Files
@@ -49,5 +49,7 @@ async def open_demo_files() -> AsyncGenerator[Files]:
     """
     with TemporaryDirectory(prefix=_PREFIX) as folder:
         yield Files(
-            profile=PROFILE_FILE.copy_into(folder), career=Path(folder) / "career.json"
+            profile=PROFILE_FILE.copy_into(folder),
+            me=ME_FILE.copy_into(folder),
+            career=Path(folder) / "career.json",
         )

@@ -5,7 +5,7 @@ import tomllib
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, NamedTuple
 
 from job_match_agent.schema import compact_errors
 from job_match_agent.text import normalize, phrase_pattern
@@ -32,9 +32,12 @@ def _not_empty(text: str) -> str:
 type ContactText = Annotated[
     str, StringConstraints(max_length=100), AfterValidator(_not_empty)
 ]
-type FactId = Annotated[str, StringConstraints(pattern=r"^F[1-9][0-9]?$")]
+# Three digits, although there are at most 60 facts: a new one always gets the next ID,
+# also if you have deleted older ones.
+type FactId = Annotated[str, StringConstraints(pattern=r"^F[1-9][0-9]{0,2}$")]
+MAX_FACT = 400  # characters
 type Fact = Annotated[
-    str, StringConstraints(max_length=400), AfterValidator(_not_empty)
+    str, StringConstraints(max_length=MAX_FACT), AfterValidator(_not_empty)
 ]
 
 
@@ -87,7 +90,7 @@ class Me(_Table):
     """What a run saves. The file itself has the shape of ``_MeFile``."""
 
     contact: Contact
-    facts: dict[FactId, Fact] = Field(min_length=1, max_length=30)
+    facts: dict[FactId, Fact] = Field(min_length=1, max_length=60)
     places: dict[str, Place] = {}  # by fact ID, empty in a run from before this field
 
 
@@ -141,7 +144,11 @@ class _MeFile(_Table):
     contact: Contact
     facts: Annotated[
         _FactTables, WrapValidator(_under_a_place), AfterValidator(_each_id_once)
-    ]
+    ] = _FactTables()
+
+
+class _ContactOnly(BaseModel):
+    contact: Contact | None = None
 
 
 class MeError(Exception):
@@ -151,25 +158,79 @@ class MeError(Exception):
     """
 
 
+class NoFactsError(MeError):
+    """The file is fine, but it has no facts yet. A letter needs at least one."""
+
+
+class NoContactError(MeError):
+    """Your contact details aren't there yet. No file, or no ``[contact]`` in it."""
+
+
+class Facts(NamedTuple):
+    texts: dict[str, str]  # by ID
+    places: dict[str, Place]  # by ID
+
+
 def load_me(file: Path) -> Me:
-    """Raises ``MeError``.
+    """Raises ``MeError``, or its ``NoFactsError``.
 
     Always "from None", because the text of a ``ValidationError`` quotes the
     values, and a traceback would show it.
     """
+    content = parse_toml(file, read_text(file))
+    try:
+        checked = _MeFile.model_validate(content)
+        if not any(table for _, table in checked.facts.by_place()):
+            raise NoFactsError(f"{file}: there are no facts yet")
+        return _to_me(checked)
+    except ValidationError as exc:
+        raise MeError(f"{file}: {compact_errors(exc)}") from None
+
+
+def load_facts(file: Path) -> Facts:
+    """Like ``load_me``, but having no facts yet is no error. Raises ``MeError``."""
+    try:
+        me = load_me(file)
+    except NoFactsError:
+        return Facts({}, {})
+    return Facts(me.facts, me.places)
+
+
+def load_contact(file: Path) -> Contact:
+    """Only your contact details, so a mistake in a fact doesn't matter here.
+
+    Raises ``MeError``, or its ``NoContactError``.
+    """
+    missing = f"{file}: there are no contact details yet"
+    if not file.exists():
+        raise NoContactError(missing)
+    content = parse_toml(file, read_text(file))
+    try:
+        contact = _ContactOnly.model_validate(content).contact
+    except ValidationError as exc:
+        raise MeError(f"{file}: {compact_errors(exc)}") from None
+    if contact is None:
+        raise NoContactError(missing)
+    return contact
+
+
+def read_text(file: Path) -> str:
+    """Raises ``MeError``."""
     try:
         # As for the FILE of edit: this drops a BOM and turns \r\n into \n.
-        text = file.read_text(encoding="utf-8-sig")
+        return file.read_text(encoding="utf-8-sig")
     except OSError as exc:
         raise MeError(f"{file}: {exc.strerror}") from None
     except UnicodeDecodeError:
         raise MeError(f"{file}: not a UTF-8 text file") from None
+
+
+def parse_toml(file: Path, text: str) -> dict[str, object]:
+    """Raises ``MeError``."""
     try:
-        return _to_me(_MeFile.model_validate(tomllib.loads(text)))
+        return tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         raise MeError(f"{file}: {_syntax_error(exc)}") from None
-    except ValidationError as exc:
-        raise MeError(f"{file}: {compact_errors(exc)}") from None
 
 
 def _to_me(content: _MeFile) -> Me:

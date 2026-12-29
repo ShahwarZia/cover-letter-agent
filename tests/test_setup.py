@@ -27,6 +27,7 @@ def test_without_my_files_everything_is_missing(
     assert api.get("/setup").json() == {
         "demo": False,
         "profile": "missing",
+        "contact": "missing",
         "me": "missing",
         "model": "missing",
     }
@@ -43,14 +44,15 @@ def test_without_my_files_everything_is_missing(
 def test_a_mistake_in_my_files_counts_at_once(
     api: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    ready = {"demo": False, "profile": "ok", "me": "ok", "model": "ok"}
+    parts = ("profile", "contact", "me", "model")
+    ready = {"demo": False} | dict.fromkeys(parts, "ok")
     assert api.get("/setup").json() == ready
     assert caplog.messages == []
 
     profile_file().write_text("broken")
     me_file().write_text("broken")
     monkeypatch.delenv("LLM_API_KEY")  # like a copy of .env.example
-    broken = {"demo": False, "profile": "broken", "me": "broken", "model": "broken"}
+    broken = {"demo": False} | dict.fromkeys(parts, "broken")
     assert api.get("/setup").json() == broken
     assert [message.partition(": ")[0] for message in caplog.messages] == [
         str(profile_file()),

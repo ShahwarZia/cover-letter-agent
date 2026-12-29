@@ -19,7 +19,7 @@ from cover_letter_agent.export.pdf import ExportError
 from cover_letter_agent.files import NotSavedError
 from cover_letter_agent.inputs.job import JobBoardError, JobError, JobGoneError
 from cover_letter_agent.inputs.load import NoProfileError
-from cover_letter_agent.inputs.me import MeError
+from cover_letter_agent.inputs.me import MeError, NoContactError, NoFactsError
 from cover_letter_agent.llm.client import ServiceError
 from cover_letter_agent.llm.settings import SettingsError
 from cover_letter_agent.workflow.runs import (
@@ -171,9 +171,18 @@ def add_error_handlers(app: FastAPI) -> None:
         return _answer(409, NO_PDF)
 
     @app.exception_handler(MeError)
-    async def no_facts(_: Request, exc: MeError) -> JSONResponse:
+    async def damaged_me(_: Request, exc: MeError) -> JSONResponse:
         logger.warning("%s", exc)
         return _answer(409, "your me.toml can't be used, the terminal says why")
+
+    # The next two are no mistakes in the file. Something is only not there yet.
+    @app.exception_handler(NoFactsError)
+    async def no_facts(_: Request, exc: NoFactsError) -> JSONResponse:
+        return _answer(409, "there are no facts yet, and a letter needs at least one")
+
+    @app.exception_handler(NoContactError)
+    async def no_contact(_: Request, exc: NoContactError) -> JSONResponse:
+        return _answer(409, "there are no contact details yet, save them first")
 
     @app.exception_handler(SettingsError)
     async def no_settings(_: Request, exc: SettingsError) -> JSONResponse:

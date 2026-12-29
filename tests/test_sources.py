@@ -96,7 +96,8 @@ def test_the_demo_works_although_all_of_mine_is_broken(
     # would stay after a kill, because then uvicorn ends the program at once.
     assert list(temporary.iterdir()) == []
     with local_client(app) as api:
-        ready = {"demo": True, "profile": "ok", "me": "ok", "model": "ok"}
+        parts = ("profile", "contact", "me", "model")
+        ready = {"demo": True} | dict.fromkeys(parts, "ok")
         assert api.get("/setup").json() == ready
         assert api.get("/career").status_code == 409  # so it doesn't read mine
         assert api.get("/jobs").json()["jobs"] == []

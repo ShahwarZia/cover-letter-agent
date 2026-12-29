@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
-from cover_letter_agent.api import career, jobs, letters, profile, setup
+from cover_letter_agent.api import career, contact, jobs, letters, profile, setup
 from cover_letter_agent.api.board import SafeBoard
 from cover_letter_agent.api.desk import Desk
 from cover_letter_agent.api.errors import add_error_handlers
@@ -52,6 +52,7 @@ def create_app(sources: Sources) -> FastAPI:
     # website in a browser ever has to read an answer of this API directly.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=HOSTS)
     app.include_router(setup.router)
+    app.include_router(contact.router)
     app.include_router(profile.router)
     app.include_router(career.router)
     app.include_router(jobs.router)

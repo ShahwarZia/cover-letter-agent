@@ -69,7 +69,7 @@ async def start_letter(
     if letter is None:
         # Not in the desk: the job board can take many seconds, and no other request
         # about a letter could be answered in that time.
-        inputs = await load_inputs(new.ref, board, files.profile, sources.me_file)
+        inputs = await load_inputs(new.ref, board, files.profile, files.me)
         letter = await desk.start(inputs)
     return letter
 

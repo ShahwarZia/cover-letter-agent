@@ -3,7 +3,17 @@ from pathlib import Path
 
 import pytest
 
-from cover_letter_agent.inputs.me import Contact, Me, MeError, Place, load_me
+from cover_letter_agent.inputs.me import (
+    Contact,
+    Me,
+    MeError,
+    NoContactError,
+    NoFactsError,
+    Place,
+    load_contact,
+    load_facts,
+    load_me,
+)
 
 WORK = '[facts.work."Muster Web GmbH"]'
 ME = f"""\
@@ -111,14 +121,51 @@ def test_a_space_in_the_name_of_an_employer_loses_no_fact(file: Path) -> None:
 def test_the_limits_themselves_are_fine(file: Path) -> None:
     contact, _ = ME.split(WORK)
     contact = contact.replace("Mara Beispiel", "x" * 100)
-    file.write_text(f"{contact}{WORK}\n{_facts(30, 400)}", encoding="utf-8")
+    file.write_text(f"{contact}{WORK}\n{_facts(60, 400)}", encoding="utf-8")
 
     me = load_me(file)
     assert len(me.contact.name) == 100
-    assert len(me.facts) == 30
+    assert len(me.facts) == 60
 
 
-WRONG_ID = "[key]: String should match pattern '^F[1-9][0-9]?$'"
+def test_without_facts_it_is_no_damaged_file(file: Path) -> None:
+    """The web app makes such a file from the contact details of a new user."""
+    contact, _ = ME.split(WORK)
+    for text in (contact, f"{contact}{WORK}\n", f"{contact}[facts]\n"):
+        file.write_text(text, encoding="utf-8")
+        assert load_contact(file) == CONTACT
+        assert load_facts(file) == ({}, {})
+        with pytest.raises(NoFactsError) as caught:
+            load_me(file)
+        assert str(caught.value) == f"{file}: there are no facts yet"
+
+
+def test_a_mistake_in_a_fact_doesnt_hide_the_contact_details(file: Path) -> None:
+    file.write_bytes(_me("Ich habe für Werkstätten entwickelt.", ""))
+    assert load_contact(file) == CONTACT
+    with pytest.raises(MeError, match="facts.F2: is empty"):
+        load_facts(file)
+
+
+def test_a_mistake_in_the_contact_details(file: Path) -> None:
+    file.write_bytes(_me("Mara Beispiel", ""))
+    with pytest.raises(MeError) as caught:
+        load_contact(file)
+    assert str(caught.value) == f"{file}: contact.name: is empty"
+
+
+@pytest.mark.parametrize("content", [None, "", "[facts.education]\nF1 = 'x'"])
+def test_no_contact_details_are_no_mistake_either(
+    content: str | None, file: Path
+) -> None:
+    if content is not None:
+        file.write_text(content)
+    with pytest.raises(NoContactError) as caught:
+        load_contact(file)
+    assert str(caught.value) == f"{file}: there are no contact details yet"
+
+
+WRONG_ID = "[key]: String should match pattern '^F[1-9][0-9]{0,2}$'"
 NO_PLACE = (
     'facts: each fact must be a text under [facts.work."EMPLOYER"], '
     "[facts.own_projects], [facts.education] or [facts.about_me]"
@@ -156,21 +203,19 @@ NO_PLACE = (
         ),
         pytest.param(_me("F2", "Fact2"), f"facts.Fact2.{WRONG_ID}", id="wrong-id"),
         pytest.param(_me("F2", "F0"), f"facts.F0.{WRONG_ID}", id="id-below-f1"),
-        pytest.param(_me("F2", "F100"), f"facts.F100.{WRONG_ID}", id="id-above-f99"),
+        pytest.param(_me("F2", "F1000"), f"facts.F1000.{WRONG_ID}", id="id-above-f999"),
         pytest.param(
             _me("Ich habe für Werkstätten entwickelt.", "x" * 401),
             "facts.F2: String should have at most 400 characters",
             id="long-fact",
         ),
         pytest.param(
-            ME.split("F1")[0].encode(),
-            "facts: Dictionary should have at least 1 item after validation, not 0",
-            id="no-facts",
+            ME.split("F1")[0].encode(), "there are no facts yet", id="no-facts"
         ),
         pytest.param(
-            _me("F1", f"{_facts(26, 1)}\nF1"),
-            "facts: Dictionary should have at most 30 items after validation, not more",
-            id="31-facts-in-four-tables",
+            _me("F1", f"{_facts(56, 1)}\nF1"),
+            "facts: Dictionary should have at most 60 items after validation, not more",
+            id="61-facts-in-four-tables",
         ),
         pytest.param(_me(WORK, "[facts]"), NO_PLACE, id="old-format"),
         pytest.param(_me(WORK, "[facts.work]"), NO_PLACE, id="no-employer"),

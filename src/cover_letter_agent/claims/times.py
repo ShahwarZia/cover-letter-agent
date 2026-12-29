@@ -3,6 +3,7 @@
 import re
 from collections.abc import Sequence
 from datetime import date
+from functools import lru_cache
 
 from job_match_agent.text import normalize
 
@@ -47,10 +48,16 @@ _UNTIL_TODAY = re.compile(r"\bbis (?:heute|jetzt)\b")
 
 def lengths(text: str) -> dict[str, Length]:
     """By their words in the text: "vier Jahren" is 4 years."""
-    return {
-        match.group(): (_count(match.group(1)), "year" if match["year"] else "month")
+    return dict(_lengths(text))
+
+
+# The caches return tuples, because everybody who asks gets the same object.
+@lru_cache(maxsize=5_000)
+def _lengths(text: str) -> tuple[tuple[str, Length], ...]:
+    return tuple(
+        (match.group(), (_count(match.group(1)), "year" if match["year"] else "month"))
         for match in _LENGTH.finditer(text)
-    }
+    )
 
 
 def lengths_shown(
@@ -90,9 +97,13 @@ def numbers(text: str) -> dict[str, str]:
 
     Without the lengths of time, and without the day of a date.
     """
+    return {words: words.replace(".", "") for words in _numbers(text)}
+
+
+@lru_cache(maxsize=5_000)
+def _numbers(text: str) -> tuple[str, ...]:
     rest = _DAY.sub(" ", _LENGTH.sub(" ", text))
-    found = re.findall(r"(?<!\w)\d+(?:\.\d{3}(?!\d))*(?:,\d+)?(?!\w)", rest)
-    return {words: words.replace(".", "") for words in found}
+    return tuple(re.findall(r"(?<!\w)\d+(?:\.\d{3}(?!\d))*(?:,\d+)?(?!\w)", rest))
 
 
 def _count(word: str) -> int:
@@ -124,6 +135,7 @@ def _until_today(plain: str) -> bool:
     return end_year < year or (end_year == year and not 0 < month < end_month)
 
 
+@lru_cache(maxsize=5_000)
 def _months(fact: str, today: date) -> range:
     """From the first to the last date in a fact, counted from year 0.
 

@@ -44,7 +44,7 @@ from cover_letter_agent.cv.compare import (
 from cover_letter_agent.cv.hide import Piece, hide
 from cover_letter_agent.files import NotSavedError
 from cover_letter_agent.inputs.load import load_saved_profile
-from cover_letter_agent.inputs.me import MeError, load_me
+from cover_letter_agent.inputs.me import MeError, load_contact
 from cover_letter_agent.interview.career import Career, Station, load_career
 from cover_letter_agent.llm.client import ServiceError
 
@@ -105,14 +105,14 @@ async def put_profile(profile: Profile, files: MyFiles) -> Profile:
 @router.post("/cv", responses={409: {"model": Problem}})
 def read_my_cv(
     cv: Annotated[UploadFile, File()],
-    sources: MySources,
+    files: MyFiles,
     name: Annotated[str, Form(max_length=100)] = "",
 ) -> list[Piece]:
     """The whole text of a CV in pieces, with your contact details marked as hidden.
 
     Without a ``name``, the one from your ``me.toml`` is hidden. Nothing is saved.
     """
-    name = name.strip() or _my_name(sources.me_file)
+    name = name.strip() or _my_name(files.me)
     return hide(_text_of(cv), name, date.today())
 
 
@@ -138,7 +138,7 @@ async def draft_profile(
     # Only after the profile: if that one fails, there is no second request.
     career = await _draft_career(reader, text, files.career)
     if saved is None:
-        new = found.profile.model_copy(update={"city": _my_city(sources.me_file)})
+        new = found.profile.model_copy(update={"city": _my_city(files.me)})
         return DraftProfile(
             profile=new, new=Entries(), gone=Entries(), left_out=left_out, career=career
         )
@@ -173,7 +173,7 @@ async def _draft_career(
 
 def _my_name(me_file: Path) -> str:
     try:
-        return load_me(me_file).contact.name
+        return load_contact(me_file).name
     except MeError as exc:
         logger.warning("%s", exc)
         raise NoNameError from None
@@ -182,7 +182,7 @@ def _my_name(me_file: Path) -> str:
 def _my_city(me_file: Path) -> str | None:
     """Without the postal code. None if ``me.toml`` can't say it: you can type it."""
     try:
-        city = load_me(me_file).contact.city
+        city = load_contact(me_file).city
     except MeError:
         return None
     return re.sub(r"^(?:[A-Z]{1,2}-)?\d{4,5}\b\s*", "", city) or None

@@ -56,11 +56,12 @@ class Files:
     """
 
     profile: Path
+    me: Path
     career: Path
 
 
 def my_files() -> Files:
-    return Files(profile=profile_file(), career=career_file())
+    return Files(profile=profile_file(), me=me_file(), career=career_file())
 
 
 def _data_home() -> Path:
