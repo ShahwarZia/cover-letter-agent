@@ -1308,13 +1308,13 @@ async def test_after_a_failed_or_stopped_send_back_the_last_letter_can_be_approv
     _assert_exported(exported, sent_back, _my_new_phone(SAMPLE).me.contact)
 
 
-async def test_an_approval_after_a_failed_send_back_never_corrects_the_letter(
+async def test_an_approval_after_a_failed_send_back_first_shows_a_new_problem(
     db: Path, letters: Path
 ) -> None:
-    """I have seen this letter, so the approval exports it as it is.
+    """The letter was fine until the send back loaded my new facts.
 
-    It was fine until the send back loaded my new facts. The approval checks it
-    again, and now it has a problem.
+    No writer corrects it: I have approved this letter, so the next approval exports
+    it as it is.
     """
     async with _open_runs(db, letters, FakeWriter()) as runs:
         letter = await runs.start(SAMPLE)
@@ -1325,10 +1325,39 @@ async def test_an_approval_after_a_failed_send_back_never_corrects_the_letter(
 
     writer = RecordingWriter()
     async with _open_runs(db, letters, writer) as runs:
+        with pytest.raises(NotReviewedError, match="your facts have changed") as caught:
+            await runs.decide(letter.run_id, APPROVE)
+        stopped = caught.value.letter
+        assert (stopped.status, stopped.text) == ("waiting", letter.text)
+        assert stopped.problems != ()
+        assert stopped.changed == ("profile", "me")  # the send back has loaded them
+        assert not letters.exists()
+
         exported = await runs.decide(letter.run_id, APPROVE)
-    assert exported.problems != ()  # or this test would prove nothing
     assert writer.requests == []
     _assert_exported(exported, letter, _my_new_files(SAMPLE).me.contact)
+
+
+async def test_an_approval_after_a_failed_check_of_my_edit_first_shows_its_problems(
+    db: Path, letters: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """My facts are the same, so the message must not blame them."""
+
+    def broken(letter: WholeLetter) -> list[str]:
+        raise RuntimeError("the check broke")
+
+    async with _open_runs(db, letters, AnsweringWriter(DRAFT)) as runs:
+        letter = await runs.start(SAMPLE)
+        text = letter.text.replace("2022", "2018")
+        with monkeypatch.context() as patch:
+            patch.setattr("cover_letter_agent.workflow.steps.find_problems", broken)
+            with pytest.raises(RuntimeError):
+                await runs.decide(letter.run_id, Decision(action="edit", text=text))
+        with pytest.raises(NotReviewedError, match="haven't reviewed all") as caught:
+            await runs.decide(letter.run_id, APPROVE)
+        assert len(caught.value.letter.problems) == 1
+        exported = await runs.decide(letter.run_id, APPROVE)
+    assert exported.status == "exported"
 
 
 async def test_after_a_failed_or_stopped_send_back_the_last_letter_can_be_edited(

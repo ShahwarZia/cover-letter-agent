@@ -157,6 +157,10 @@ class OutdatedError(Exception):
         super().__init__("the letter has changed since you have seen it")
 
 
+# Why an approval stops, for NotReviewedError.
+_FACTS_CHANGED = "your facts have changed, and the check found a new problem"
+
+
 class NotReviewedError(Exception):
     """The export would hold something that no review has shown you.
 
@@ -421,6 +425,12 @@ class LetterRuns:
             # and then nothing has shown you the problems of this letter.
             if decision.action == "approve" and (unseen_letter or unseen_heading):
                 raise NotReviewedError(letter)
+            if decision.action == "approve" and _has_new(letter.claims, shown):
+                if "check" in snapshot.next:
+                    raise NotReviewedError(letter)  # nothing had checked your edit yet
+                # A send back has loaded your new facts, and no writer has answered. So
+                # the run has them already, and the comparison below finds no others.
+                raise NotReviewedError(letter, _FACTS_CHANGED)
         # Not only for a waiting run: you can also correct a fact after a failed export.
         if decision.action == "approve" and _other_facts(saved, inputs):
             await self._stop_at_a_new_problem(run_id, inputs, shown)
@@ -446,11 +456,9 @@ class LetterRuns:
         # Into the state too, although the check runs again: if that is stopped, the
         # letter still has its new problems.
         state = state | check_letter(state)
-        if not set(shown).issuperset(map(Claim.model_validate, state["claims"])):
-            raise NotReviewedError(
-                await self._back_to_review(run_id, state),
-                "your facts have changed, and the check found a new problem",
-            )
+        if _has_new(map(Claim.model_validate, state["claims"]), shown):
+            letter = await self._back_to_review(run_id, state)
+            raise NotReviewedError(letter, _FACTS_CHANGED)
 
     async def retry(self, run_id: str) -> Letter:
         """Goes on at the step that failed or was stopped. Earlier steps don't rerun.
@@ -620,6 +628,11 @@ async def _until_all_is_saved(call: object) -> None:
     ]
     if saves:
         await asyncio.wait(saves)
+
+
+def _has_new(claims: Iterable[Claim], shown: Iterable[Claim]) -> bool:
+    """A problem that the review hasn't shown you."""
+    return not set(claims) <= set(shown)
 
 
 def _other_facts(old: Inputs, new: Inputs) -> bool:

@@ -213,9 +213,9 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `check_letter` in `steps.py` saves nothing. So `decide()` can call it before the run goes on, and only a stop is saved. If the new facts were saved before each approval, the step `review` would find no difference, and `changed` would be empty.
 - `changed` belongs to the first approval if it is stopped. After the second one it is empty, because nothing has changed since then.
 - The `etag` stays the same after a stop, because the text does. So the web app can't see from it that there are new marks. After each 409 of a decision it has to load the letter again. An old tab with the same text can also approve it, without having shown the marks.
-- Two cases still export the old sentence without a hint:
-  - I correct a fact, send the letter back, and no model answers. Then the run has the new facts already, so an approval of the last letter finds no difference.
-  - An export fails, I correct a fact, and then I take `retry` and not `approve`. A retry never loads my files again.
+- If I correct a fact, send the letter back and no model answers, the run has the new facts already, so the comparison finds no others. But `_back_to_review()` checks the letter again. So for a failed or stopped run, `decide()` also compares the problems after that with those that the review has shown.
+- If the check of my own edit has failed, its problems are new too. Then the message says that I haven't reviewed all of it, because my facts are the same.
+- One case still exports the old sentence without a hint, on purpose: an export fails, I correct a fact, and then I take `retry` and not `approve`. A retry only repeats what I have approved and never loads my files again.
 - A change in my profile alone doesn't start this check, although the check also looks at my skills.
 
 ## The saved jobs
