@@ -790,15 +790,18 @@ def test_serve_listens_only_on_this_pc(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_only_serve_demo_takes_the_files_of_the_demo(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    files: list[Path] = []
+    me_file().parent.mkdir()
+    me_file().write_text("mine")
+    found: list[str] = []
 
-    def run(app: FastAPI, **_: object) -> None:
-        files.append(app.state.sources.me_file)
+    async def read_me(app: FastAPI) -> None:
+        async with app.state.sources.open_files() as files:
+            found.append(files.me.read_text())
 
-    monkeypatch.setattr("uvicorn.run", run)
+    monkeypatch.setattr("uvicorn.run", lambda app, **_: asyncio.run(read_me(app)))
     assert main(["serve"]) == 0
     assert main(["serve", "--demo"]) == 0
-    assert files == [me_file(), ME_FILE]
+    assert found == ["mine", ME_FILE.read_text()]
 
 
 def test_serve_demo_without_letters_for_a_job_gives_1(

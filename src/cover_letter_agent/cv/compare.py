@@ -1,4 +1,4 @@
-"""Compares the profile from a new CV with your saved one.
+"""Compares the profile and the career from a new CV with your saved ones.
 
 So you choose only what has changed, and what you have written yourself stays.
 """
@@ -8,6 +8,9 @@ from collections.abc import Callable, Hashable, Sequence
 from job_match_agent.profile import CvText, Language, Profile, Role
 from job_match_agent.text import normalize
 from pydantic import BaseModel
+
+from cover_letter_agent.cv.career import shows
+from cover_letter_agent.interview.career import Career, Station, same_station
 
 
 class Entries(BaseModel):
@@ -81,6 +84,25 @@ def gone_entries(saved: Profile, new: Profile, cv_text: str) -> Entries:
     )
 
 
+def new_stations(saved: Career, new: Career) -> tuple[Station, ...]:
+    """What only the new career has. A job with another end or other lines is new."""
+    return _missing(new.stations, saved.stations, _station)
+
+
+def gone_stations(saved: Career, new: Career, cv_text: str) -> tuple[Station, ...]:
+    """What only the saved career has, by the same rules as for the profile.
+
+    If the same job is there in a new form, its old form is gone. Any other station is
+    only gone if the CV doesn't show it either.
+    """
+    changed = {same_station(station) for station in new_stations(saved, new)}
+    return tuple(
+        station
+        for station in _missing(saved.stations, new.stations, _station)
+        if same_station(station) in changed or not shows(cv_text, station)
+    )
+
+
 def _missing[T](
     entries: Sequence[T], others: Sequence[T], key: Callable[[T], Hashable]
 ) -> tuple[T, ...]:
@@ -96,6 +118,12 @@ def _role(role: Role) -> Hashable:
 def _job(role: Role) -> Hashable:
     """The same job, also if it has ended by now."""
     return normalize(role.title), role.start_year
+
+
+def _station(station: Station) -> Hashable:
+    # The lines as one text, because a model divides the same text in another way.
+    values = (station.title, station.place, station.time, " ".join(station.lines))
+    return station.kind, *map(normalize, values)
 
 
 def _language(entry: Language) -> Hashable:

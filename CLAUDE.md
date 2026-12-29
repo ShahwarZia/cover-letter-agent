@@ -2,7 +2,7 @@
 
 A LangGraph workflow that drafts a cover letter for a BA job ad from my own facts, checks the draft in code, pauses for my review, and exports the letter only after I approve. The API for the web app (FastAPI) is in this repo too; the Nuxt frontend is a separate repo.
 
-Status: the workflow runs from draft to export on the command line, with a real job ad, my profile and my facts. A model writes the letter, and the code compares it with my facts, also after I have changed the text. If it finds problems in the model's words, the model gets one try to correct them. The export is a PDF that I can send. The API makes my profile from my CV, gives the web app the jobs for it, and lets it start, review and export the letters. It also runs as a demo with a fictional person, which needs no key and none of my files.
+Status: the workflow runs from draft to export on the command line, with a real job ad, my profile and my facts. A model writes the letter, and the code compares it with my facts, also after I have changed the text. If it finds problems in the model's words, the model gets one try to correct them. The export is a PDF that I can send. The API makes my profile and my career from my CV, asks me about my career and turns my answers into facts, gives the web app the jobs for my profile, and lets it start, review and export the letters. It also runs as a demo with a fictional person, which needs no key and none of my files.
 
 ## Commands
 - `uv sync`: install the project and the dev tools
@@ -17,7 +17,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `approve` doesn't export the letter of a failed or stopped run if I haven't reviewed it. It only shows it, and the next `approve` exports it. The same goes for a run saved by older code, because I have never seen its heading. A `retry` of its failed export also only shows the letter.
 - `retry` goes on at the step that failed or was stopped, with the files as the last decision loaded them. Only my signature is read again, because no run saves it. `discard` deletes a run for good. An exported file stays.
 - `serve` starts the API on port 8000 and runs until I press Ctrl+C. I can try it in the browser, on `http://127.0.0.1:8000/docs`. See "The API" and "The letters in the API". `serve --demo` does the same with a fictional person and recorded letters, see "The demo".
-- Before you try `cover-letter`, set `XDG_DATA_HOME` to a temporary folder. By default it uses `~/.local/share/cover-letter-agent`, which holds my real letters, my `me.toml` and my signature, and `~/.local/share/job-match-mcp`, which holds my real profile. Set it in every shell call: Claude Code's shell forgets exported variables between two calls.
+- Before you try `cover-letter`, set `XDG_DATA_HOME` to a temporary folder. By default it uses `~/.local/share/cover-letter-agent`, which holds my real letters, my `me.toml`, my signature, my career and my interview, and `~/.local/share/job-match-mcp`, which holds my real profile. Set it in every shell call: Claude Code's shell forgets exported variables between two calls.
 - Never start `cover-letter` in the repo folder to try it: there it finds my `.env` and uses my key (see "The model"). Start it from the temporary folder too.
 - `draft --sample` and `serve --demo` work in an empty folder and need no settings. To try `draft REF` without my files and my key, copy the samples into the temporary folder and start a small stand-in for the model on localhost:
   ```sh
@@ -51,6 +51,8 @@ Status: the workflow runs from draft to export on the command line, with a real 
 
 ## The check
 - `claims/` compares the words of each paragraph with my facts: numbers, lengths of time, technologies, employers, degrees, "entwickelt" with "mitentwickelt", and "Zurzeit arbeite ich" with the end of the job. `compare.py` says which facts count for which sentence.
+- A month counts only together with its year: "Juni 2021" needs a fact with June 2021. Before, "von März 2021 bis Juni 2021" passed for a job from 03/2021 to 06/2026, because each number was right. If no fact has the year, only the year is reported, so that one mistake is one problem.
+- The search for the facts of my own text compares each sentence with many groups of facts. So some functions in `claims/` have an `lru_cache`. Without them, the check of one edited letter takes minutes with 60 facts, and the API can do nothing else in that time.
 - It can't find a false claim without a name, a number, a company or a degree, for example "Ich habe ein Team geleitet". There only my review helps.
 - The text of the model and my own text get the same check. A problem is a `Claim`: the paragraph, the words that are wrong and the reason.
 - The code asks no model for this.
@@ -87,11 +89,14 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - A picture that can't be read raises `typst.TypstError`. It becomes an `ExportError` that names the file. After I have corrected it, `retry` works.
 
 ## The API
-- `GET /setup` says whether this is the demo, and whether my profile, my `me.toml` and the settings for the model are `ok`, `missing` or `broken`:
+- `GET /setup` says whether this is the demo, and whether my profile, my contact details (`contact`), my whole `me.toml` (`me`) and the settings for the model are `ok`, `missing` or `broken`:
   - The web app asks this first. So it knows whether it can show the jobs, or which file I still have to make.
   - `broken` means that something is there, but it can't be used. Only the terminal says why, because the reason can hold a path.
+  - A `me.toml` without a fact is `missing` and not `broken`: a new user has saved the contact details, and the facts come from the interview.
   - It never asks the model. So with a wrong key, `model` is `ok` too.
-- The profile has four routes, see "The profile from my CV".
+- The profile has four routes and the career two, see "The profile from my CV" and "The career from my CV".
+- `GET /contact` and `PUT /contact` read and save my contact details, the first part of `me.toml`. So nobody has to write this file by hand.
+- The interview has six routes, see "The interview".
 - The jobs have four routes, see also "The saved jobs":
   - `GET /jobs` gives the jobs of the last search. It never asks the job board, so it answers at once and needs no profile.
   - `POST /jobs/search` searches and saves the jobs. A value in the request (`search_terms`, `where` or `radius_km`) counts only for this search, and the rest comes from my profile. My saved profile never changes.
@@ -102,11 +107,11 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - It listens only on `127.0.0.1`, so nobody else in my network can reach it. It also refuses a request to any other host than `127.0.0.1` or `localhost`. Otherwise a website that I visit could point its own name to my PC and read my data (DNS rebinding).
 - No CORS, which would let a website in my browser read the answers. The server of the Nuxt app will pass the requests on, so the browser never calls this API directly.
 - The expected errors:
-  - 404: there is no such ad, or it is gone. For a letter also: an unknown run, no PDF, or no such page.
-  - 409: it isn't possible right now. I have no saved profile, it is damaged, or neither the profile nor the request has a city. For a letter also: a mistake in `me.toml`, missing settings for the model, an ad without a text, or a letter that can't take this decision now. For a CV also: it can't be read, or nobody has said my name.
+  - 404: there is no such ad, or it is gone. For a letter also: an unknown run, no PDF, or no such page. For the interview: an unknown topic.
+  - 409: it isn't possible right now. I have no saved profile, it is damaged, or neither the profile nor the request has a city. For a letter also: a mistake in `me.toml`, missing settings for the model, an ad without a text, or a letter that can't take this decision now. For a CV also: it can't be read, or nobody has said my name. For the interview: there is no career yet, a topic without an answer, a topic that is done, an old page with other questions, my contact details in a text, no room for more facts, or the model is still working on the same thing.
   - 422: a value in the request is wrong. FastAPI finds this itself, so here `detail` is a list. In the other errors it is a short text. Our handler takes the wrong value out of the list, because it can be the whole text of my CV.
-  - 500 with a `detail`: my profile can't be saved, for example because the disk is full.
-  - 502: the job board gave no usable answer, or for a CV the model. If only a part of a search failed, the answer is a 200, and `counts` says how much is missing. But if a part failed and there is no job at all, it is a 502 too, and the saved list stays. Otherwise an empty list would replace it.
+  - 500 with a `detail`: my profile, my career, my interview or my `me.toml` can't be saved, for example because the disk is full.
+  - 502: the job board gave no usable answer, or for a CV and the interview the model. If only a part of a search failed, the answer is a 200, and `counts` says how much is missing. But if a part failed and there is no job at all, it is a 502 too, and the saved list stays. Otherwise an empty list would replace it.
 - The text in `detail` never holds a path, a URL or a value from my profile or an ad. Only the terminal says which file and which field is wrong. So `MeError`, `SettingsError` and `ExportError` get a short text of their own, because theirs can hold a path. Any other exception is a bug: a 500 without a reason, and the terminal shows the traceback.
 - Each route names its errors in `responses=`. The web app makes its TypeScript types from the OpenAPI schema, so what isn't there doesn't exist for it.
 - Two traps:
@@ -118,7 +123,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 ## The profile from my CV
 - `GET /profile` gives my saved profile. A new one takes three steps, and only the last one saves anything:
   - `POST /profile/cv` takes the file (PDF, DOCX, Markdown or text) and gives back its whole text in pieces, each with `hidden`. It asks no model.
-  - `POST /profile/draft` takes the text that I still see. The model writes a profile from it, and the code drops what the CV doesn't show (`left_out`).
+  - `POST /profile/draft` takes the text that I still see. The model writes a profile from it, and the code drops what the CV doesn't show (`left_out`). A second request gives my career.
   - `PUT /profile` saves the whole profile in place of the old one.
 - `read_cv`, `extract_profile` and `save_profile` come from job-match-agent. Don't write them again.
 - The profile stays in the data folder of job-match-mcp, so Claude uses the same one there.
@@ -139,6 +144,50 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - The city of the model is never used. Mine is hidden, so it would be the one of an employer. A first profile takes it from `me.toml`.
 - The draft reads my saved profile before it asks the model. So a damaged one costs no request. It has its own 409, and the app never ignores it. Otherwise a save would replace what I have written by hand.
 
+## The career from my CV
+- The career is each job, own project and degree (a `Station`), with its time and what my CV says about it. The interview takes its questions from there and never needs the CV. So I check my CV only once.
+- `POST /profile/draft` gives it together with the profile, and `PUT /career` saves it. If only this second request fails, `career` is null, and I still get my profile.
+- It is a file of its own, `career.json`, because job-match-mcp reads the profile too and refuses a field that it doesn't know.
+- The model may only copy (`cv/career.md`). The code drops each value that doesn't stand in the CV, and a station without a title.
+- `new` and `gone` follow the rules of the profile. The same job with another end or other lines is `new`, and its old form is `gone`.
+- `time` stays as it stands in the CV. `interview/times.py` reads it.
+
+## The interview
+- It asks me about my career, topic by topic, and turns my answers into facts for `me.toml`:
+  - `POST /interview` with `{}` makes the topics. `GET /interview` gives them, and it is empty before the first time.
+  - `PUT /interview/topics/{id}/answers` saves what I have typed: one text for each question, in their order. It asks no model, so nothing is lost if the model gives no answer.
+  - `POST /interview/topics/{id}/sentences` lets the model write German sentences from my answers.
+  - `POST /interview/topics/{id}/approve` writes the sentences into `me.toml`, as I have changed them, and answers with their IDs. With none, the topic is done without a fact.
+  - `POST /interview/topics/{id}/skip` skips a topic, or brings it back with `{"skipped": false}`.
+- It is no chat, because a free key allows only about 20 requests a day. The questions for all stations are one request, and each topic is one more, or two if the model asks back.
+- A second click while the model works gets a 409 (`ModelAtWork`), so it costs no second request.
+- `career.json` and `interview.json` are written like the saved jobs. A damaged one becomes `career.broken` or `interview.broken` and counts as missing, so it never stops the app. They are saved, so a new field in `Station`, `Topic` and the other classes in `topics.py` needs a default, and no field is renamed.
+
+### The topics
+- About me first, then the stations and the gaps from the newest to the oldest, and my skills last.
+- The model writes only the questions about the stations (`questions.md`). It gets my facts about each one, so that it doesn't ask for them again. All other questions come from the code, and also the one for a station without any question and without a fact.
+- The code finds the gaps, because a model often miscounts months. A gap is more than two months. Without months, a year counts as full, because a wrong question is worse than none.
+- The skills are only those that no station and no fact shows.
+- The code drops a question with a number that I haven't said. It would put an answer into my mouth.
+- After a new CV, `POST /interview` only adds what is new. If I have answered or approved something in a topic, the model gets only the new lines of its station. My answers stay, also if their station is gone.
+
+### From answers to sentences
+- `interview/check.py` marks what neither my answers nor the lines of my CV say. It uses the check of the letters: my answers stand in the place of the facts. Its reasons are its own, because those of the letters name facts that nobody knows.
+- I type fast and in any language, but the check is made for German facts. So `in_german` adds my answer again in words that it knows: "two years", "1,000", "may 2024", "5 jahre". If a true sentence gets a mark, the reason is often a word that is missing there. `tests/test_marks.py` has sentences that must get a mark and sentences that must not. Add both kinds.
+- The time of a gap doesn't count as said by me. I typed "online kurs", and the model wrote a course of ten months. But the model may name that time when it asks back.
+- It can't find "geleitet" for "mitgearbeitet". So the page shows my own words next to each sentence. A mark never blocks an approval.
+- If I change an answer, its sentences go. That also counts for an answer that I change while the model writes.
+- The model may ask back once for each topic, with up to two questions.
+- An illness or a family matter never belongs into a sentence. Only the rules in `facts.md` say this, the code can't check it.
+
+### From sentences to facts
+- An approval deletes my answers, the sentences and the questions that the model has asked back, because those can quote an answer. Only the facts stay.
+- So a topic that is done takes no answers: an old tab would bring them back. I can open it again with `skip`, or a new line in my CV opens it, only with questions about that line.
+- `me.toml` is written first, and then the interview. If the second one fails, I click again, and `add_new_facts` finds the facts that are there already. So nothing is there twice.
+- `inputs/save.py` changes `me.toml` with tomlkit, because Python itself can only read TOML. My comments, the order and all other values stay. The new file must load and hold exactly the old and the new facts before it takes the place of the old one.
+- A new fact gets the ID after the highest one. An ID never gets another text, because saved letters name them. So IDs go up to F999, although there are at most 60 facts (`MAX_FACTS`).
+- No route changes or deletes a fact yet. That I do by hand in `me.toml`.
+
 ## The saved jobs
 - `FoundJobs` in `found_jobs.py` remembers the jobs in two JSON files next to `runs.db`. They are small and always read and written as a whole, so they are no tables:
   - `found-jobs.json` holds the last search: when it was, what was searched, the counts and the jobs.
@@ -146,7 +195,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - They are two files, because the form of a job and of the counts comes from job-match-mcp. An update can change it, and then `found-jobs.json` can't be read any more. That costs only a new search. So never put anything into it that a search can't bring back.
 - If `known-jobs.json` can't be read, it becomes `known-jobs.broken`, so that no save replaces my decisions. In both cases the app goes on, and only the terminal says why.
 - A new field in one of the two files needs a default, and no field is renamed. `UsedSearch.key` is saved too, so don't change its form: all searches would look like first ones.
-- Each file is written under another name first and then exchanged (`os.replace`). So a crash never leaves half a file.
+- Each file is written under another name first and then exchanged (`os.replace`). So a crash never leaves half a file. `files.py` does this for all small files of the app.
 - A search reads up to 100 ads (`MAX_ADS`), because each ad is one request to the job board. The words share them: one word gets 100 results, four words get 25 each. `counts.more_on_board` says how many more the job board has. A job that two words find counts twice there.
 - `search.is_own` says if the search was another one than that of my profile on that day. The next day the web app repeats my own words, or else it takes what my profile says then. The API compares the two searches, because the form of the web app sends all its fields, also if I have changed none.
 - `is_new` means: found for the first time in the last 24 hours. After the first run of a search nothing is new, because its jobs are only new to the app and not to the job board:
@@ -190,14 +239,20 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - While I wait, the page asks every two seconds. `serve` prints no line for these requests as long as they work (`needs_a_line`). Otherwise nobody would find a warning in the terminal.
 
 ## The demo
-- `serve --demo` starts the API with a fictional person, six fictional jobs and recorded letters. So anybody can try the web app without a key and without files of their own.
+- `serve --demo` starts the API with a fictional person, six fictional jobs, recorded letters and an interview with recorded sentences. So anybody can try the web app without a key and without files of their own.
 - It replaces only my files, the job board and the model. All the rest is real: the search, the check with its correction, the review and the PDF.
 - Her signature is a drawn one, `demo/signature.png`. So one can see how it comes into the letter with the approval. `.gitignore` excludes every `signature.png` but this one.
 - `Sources` in `api/sources.py` says where the API gets everything from: `my_sources()` or `demo_sources()`. So no route asks whether this is the demo. Only `GET /setup` tells it to the web app.
 - Nothing may look as if a model were writing right now. So the web app says that the letters are recorded.
 - `RecordedWriter` waits 5 seconds before each letter, so that I can see each step on the page. After a send back it always gives the recorded shorter letter, whatever the comment says, and adds my typed sentences.
-- `RecordedReader` is the model that reads a CV. It always gives her profile, and the normal check drops what the CV doesn't show. So the demo never finds anything that she doesn't have already.
-- The saved runs with the PDFs, the saved jobs and a copy of her profile are in three temporary folders, which are deleted at the end. So each demo starts without a search and with her own profile. `demo/profile.json` belongs to the program, so nothing may write into it. Open them only in `lifespan`, never around `uvicorn.run()`: after a SIGTERM, uvicorn ends the program itself, so no code behind it runs.
+- `RecordedReader` is the model that reads a CV and leads the interview. It always gives her profile and her career, and the normal check drops what the CV doesn't show. So the demo never finds anything that she doesn't have already.
+- Her interview (`demo/interview.json`) is prepared, and her answers are typed in. So I only have to click:
+  - The sentences (`demo/sentences.json`) are written by hand and not by a model. So the web app may call them recorded or prepared, but not written by a model.
+  - One of them has a number that she never said, so one can see a mark. The tests allow exactly one.
+  - It never asks back, because no recorded sentence could fit an answer that somebody types. For the same reason a station that I add gets a question, but no sentences.
+  - The file repeats the stations of `demo/career.json`. A test fails if the code would make another interview from her career, her skills and her facts.
+  - The topics have no IDs in the file. Each demo gives them new ones, so that no website can guess them.
+- The saved runs with the PDFs, the saved jobs and the copies of her files (profile, `me.toml`, career and interview) are in three temporary folders, which are deleted at the end. So each demo starts without a search and with her own files. The ones in `demo/` belong to the program, so nothing may write into them. Open them only in `lifespan`, never around `uvicorn.run()`: after a SIGTERM, uvicorn ends the program itself, so no code behind it runs.
 - Her job has an end ("Von 2021 bis 2026"). With "seit 2021", the "fünf Jahre" in the recorded letters would be wrong after a year, and the check would report it.
 - She isn't the person of the sample. That one belongs to the tests and has too few facts for six letters.
 
@@ -267,18 +322,19 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - If I press Ctrl+C in the last milliseconds, after the review is saved and before the letter is printed, the run is `waiting`. Then `approve` exports a letter that I haven't seen.
 
 ## Privacy
-- Who gets what: the model gets the job ad, my facts with their places, my languages, the paragraphs of the last letter, and my comment or the problems that the check found. After a send back and its correction it also gets my typed facts. It never gets a problem about my own words. The export gets the approved letter, my contact details and my signature. The check gets my contact details too, because it counts the pages. The model sees only the number of pages. For `POST /profile/draft`, a model gets the text of my CV that I still see. If I overlook a contact detail there, it gets that too. For `POST /jobs/search`, the BA gets my search terms, my city and the radius. `found-jobs.json` and `known-jobs.json` hold these too, and never leave my PC. The API gives these to the web app too, and also which of my skills an ad names and whether my languages are enough for it.
-- The web app also gets my profile, the whole text of my CV (from `POST /profile/cv`), my letters, each with its problems, all my facts, the typed ones, my name and address, and the PDF or the pictures of its pages, which hold my contact details, and after the export my signature. The pictures are sent with `Cache-Control: no-store`, so the browser doesn't keep them.
+- Who gets what: the model gets the job ad, my facts with their places, my languages, the paragraphs of the last letter, and my comment or the problems that the check found. After a send back and its correction it also gets my typed facts. It never gets a problem about my own words. The export gets the approved letter, my contact details and my signature. The check gets my contact details too, because it counts the pages. The model sees only the number of pages. For `POST /profile/draft`, a model gets the text of my CV that I still see. If I overlook a contact detail there, it gets that too. For `POST /interview`, it gets the stations of my career that need questions, and my facts about them. For the sentences of a topic, it gets the questions with my answers, what my CV says about this station or the time of the gap, my facts about the station (or all of them if the topic has none), and the names of the places where a sentence can belong. For `POST /jobs/search`, the BA gets my search terms, my city and the radius. `found-jobs.json` and `known-jobs.json` hold these too, and never leave my PC. The API gives these to the web app too, and also which of my skills an ad names and whether my languages are enough for it.
+- The web app also gets my profile, my career, my interview with my answers, all my contact details (from `GET /contact`), the whole text of my CV (from `POST /profile/cv`), my letters, each with its problems, all my facts, the typed ones, my name and address, and the PDF or the pictures of its pages, which hold my contact details, and after the export my signature. The pictures are sent with `Cache-Control: no-store`, so the browser doesn't keep them.
 - My signature goes only to the export, which reads the file itself. So it reaches the web app only inside the exported PDF and its pictures. No run saves it, and `.gitignore` keeps it out of git.
 - For a letter, the model never gets my skills, because a letter may only claim what a fact shows. It also never gets my contact details or the rest of my profile (city, roles, education, search terms).
-- `send-back` refuses a letter or a comment that holds my contact details, because both would go to the model.
+- `send-back` refuses a letter or a comment that holds my contact details, because both would go to the model. The interview refuses such an answer, and also such a sentence, because each letter sends my facts to the model.
+- What I type in the interview is only in `interview.json` on my PC, and an approval deletes it for this topic. The answers of a skipped topic stay.
 - `LetterRequest` is all that a writer gets. `tests/test_runs.py` compares it as a whole, so a new field fails there until the test names it too.
 - Never put a real CV, profile, letter, signature or contact details into the repo.
-- Never open my real CV, my real profile, my `me.toml` (contact details and facts), my signature, my letters, my saved runs or my saved jobs.
+- Never open my real CV, my real profile, my `me.toml` (contact details and facts), my career, my interview, my signature, my letters, my saved runs or my saved jobs.
 - Never open `.env`, which holds my real API key, not with a shell command or a script either.
 - Tests, samples and the demo use fictional data only.
-- The demo never reads or writes my profile, my `me.toml`, my `.env`, my signature, my `runs.db` or my saved jobs. A test breaks all of them, and the demo still works.
-- An error never holds a value from `me.toml`, text from my CV, my API key, the BA's URL, the prompt or the model's answer. Raise it with `from None`, or a traceback shows them. The name of the PDF holds my name, so an error while writing it names only the folder.
+- The demo never reads or writes my profile, my `me.toml`, my career, my interview, my `.env`, my signature, my `runs.db` or my saved jobs. A test breaks all of them, and the demo still works.
+- An error never holds a value from `me.toml`, text from my CV, my career or my answers, my API key, the BA's URL, the prompt or the model's answer. Raise it with `from None`, or a traceback shows them. The name of the PDF holds my name, so an error while writing it names only the folder.
 - Never turn on LangSmith tracing (`LANGSMITH_TRACING`, `LANGCHAIN_TRACING_V2`): it would send every run to LangSmith, with the letter, my facts and my contact details.
 - Saved runs are SQLite files. They hold the letters and a copy of all inputs: the job ad, my whole profile, my facts and my contact details. `.gitignore` keeps them out of git with `*.db*`, which also covers `runs.db-wal` and `runs.db-shm`.
 - `discard` runs `VACUUM` after the delete, which writes the file anew. Without it, deleted text can stay readable in `runs.db`. `PRAGMA secure_delete` is not enough: SQLite leaves old copies of rows that it moved. After that `discard` runs `PRAGMA wal_checkpoint(TRUNCATE)`. SQLite writes the new file into `runs.db-wal` first, and the old one stays until the last program closes it. The server keeps it open for hours.
@@ -287,11 +343,13 @@ Status: the workflow runs from draft to export on the command line, with a real 
 ## Layout
 `src/cover_letter_agent/`, one job per file:
 - `inputs/job.py`: `Job`, `JobError` and `load_job`, which loads, cleans and cuts the job ad. `JobGoneError` and `JobBoardError` are two kinds of `JobError`, because the API needs a 404 for the one and a 502 for the other.
-- `inputs/me.py`: `Contact`, `Place`, `Me`, `MeError` and `load_me`, which reads and checks `me.toml`. `Place` says where a fact comes from: an employer, own projects, my education or `about_me`.
+- `inputs/me.py`: `Contact`, `Place`, `Me`, `MeError` and `load_me`, which reads and checks `me.toml`. `Place` says where a fact comes from: an employer, own projects, my education or `about_me`. `load_contact` and `load_facts` read only one part of the file, for a new user who doesn't have both yet. `NoContactError`, `NoFactsError` and `TooManyFactsError` are kinds of `MeError`, because then the file has no mistake.
+- `inputs/save.py`: `save_contact`, `add_facts` and `add_new_facts`, which write into `me.toml`
 - `inputs/load.py`: `Inputs` (job, profile, me), `load_inputs`, `load_sample`, `refresh_inputs`, which loads my two files again for a decision, `load_saved_profile`, which the API uses too, and `NoProfileError` if there is none yet
 - `inputs/samples/`: `job.json`, `profile.json` and `me.toml`, a fictional ad and person. The ad asks for Kubernetes, which the person lacks on purpose.
 - `llm/settings.py`: `load_settings`, which reads the three `LLM_...` settings, `SettingsError`, and `NoSettingsError` if none of them is there
 - `llm/client.py`: `OpenAIChat`, which asks the models one after the other until one answers, and `ServiceError`
+- `llm/ask.py`: `ask`, which asks for JSON in a certain form and reads it, for the career and the interview. `object_schema` and `list_schema` describe this form, and the writer uses the first one too.
 - `writer/types.py`: `LetterRequest` (what a writer gets), `Draft` and `Paragraph` (what it gives back), the `Writer` protocol, `PickWriter` and `WriterError`
 - `writer/model.py`: `ModelWriter`, the writer for a real job ad
 - `writer/prompt.md` and `writer/prompt.py`: the rules for the model, and the rest of what it reads (the ad, the facts, the last letter)
@@ -314,26 +372,38 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `my_runs.py`: `open_my_runs`, which opens the saved runs with my files, my signature and the writer (the fake one only for the sample). The terminal and the API both use it. `my_model` is the model from my settings, which also reads my CV. `my_writer` is the writer with this model, which `demo/record.py` needs too.
 - `found_jobs.py`: `FoundJobs`, which saves the jobs of the last search and what is known about them, and `JobList`, the answer for the web app. `UsedSearch` is the search that was really used, for the search fields of the web app.
 - `cv/hide.py`: `hide`, which suggests what to hide in a CV, and `Piece`
-- `cv/compare.py`: `new_entries` and `gone_entries`, which compare the profile of a new CV with my saved one, and `Entries`
-- `demo/files.py`: where the files of the demo are: `jobs/` (one ad per file, as the BA sends it), `me.toml`, `profile.json`, `signature.png` and `letters.json`
+- `cv/career.md` and `cv/career.py`: the rules for the model that reads my career, and `extract_career`, which drops what the CV doesn't show
+- `cv/compare.py`: `new_entries` and `gone_entries`, which compare the profile of a new CV with my saved one, `new_stations` and `gone_stations`, which do the same for the career, and `Entries`
+- `interview/career.py`: `Station` and `Career`, and `load_career` and `save_career`
+- `interview/times.py`: `read_time`, which reads the time of a station, and `gaps`
+- `interview/topics.py`: what `interview.json` holds: `Interview`, `Topic`, `Question`, `Gap`, `Sentence` and `Mark`
+- `interview/prepare.py`: `prepare`, which makes the topics, or only adds what is new
+- `interview/questions.md` and `interview/questions.py`: the rules for the model that asks about my stations, and `ask_questions`
+- `interview/facts.md` and `interview/sentences.py`: the rules for the model that writes sentences from my answers, and `write_sentences`
+- `interview/check.py`: `find_marks`, which finds what the model has added to my answers
+- `interview/answers.py`: what happens to a topic: new answers, new sentences, done and skipped
+- `demo/files.py`: where the files of the demo are: `jobs/` (one ad per file, as the BA sends it), `me.toml`, `profile.json`, `career.json`, `interview.json`, `sentences.json`, `signature.png` and `letters.json`
 - `demo/board.py`: `DemoBoard`, the job board of the demo, which searches in `jobs/`
 - `demo/letters.py`: `RecordedLetters` (what one job has: the first letter, its correction and the shorter one), `load_letters`, `save_letters`, and `NoLettersError` if a job has none
 - `demo/writer.py`: `RecordedWriter`, the writer of the demo
-- `demo/reader.py`: `RecordedReader`, the model of the demo that reads a CV
-- `demo/runs.py`: `open_demo_runs`, `open_demo_found_jobs` and `open_demo_profile_file`, which open the saved runs, the saved jobs and a copy of her profile in temporary folders
+- `demo/reader.py`: `RecordedReader`, the model of the demo that reads a CV and leads the interview
+- `demo/runs.py`: `open_demo_runs`, `open_demo_found_jobs` and `open_demo_files`, which open the saved runs, the saved jobs and the copies of her files in temporary folders
 - `demo/record.py`: `record`, which lets a model write the letters of the demo
 - `api/sources.py`: `Sources`, `my_sources` and `demo_sources`, see "The demo"
 - `api/app.py`: `create_app`, which puts the API together and refuses other hosts. It takes the `Sources`, so that tests can replace a part of them.
 - `api/setup.py`: the route `GET /setup`
-- `api/profile.py`: the four routes for my profile, what the draft takes (`VisibleText`) and what it gives (`DraftProfile`). The route for the file has no `async`, because reading a PDF can take seconds. So FastAPI runs it in a thread, and the other requests go on.
-- `api/jobs.py`: the four routes for jobs, and what they take: `NewSearch` and `HiddenJob`. Also what the other routes get from `create_app`, for example `MyProfileFile`. Take the path of the profile only from there, because in the demo it is the copy.
+- `api/profile.py`: the four routes for my profile, what the draft takes (`VisibleText`) and what it gives (`DraftProfile`, with a `DraftCareer`). The route for the file has no `async`, because reading a PDF can take seconds. So FastAPI runs it in a thread, and the other requests go on.
+- `api/jobs.py`: the four routes for jobs, and what they take: `NewSearch` and `HiddenJob`. Also what the other routes get from `create_app`, for example `MyFiles`. Take the paths of my files only from there, because in the demo they are the copies.
+- `api/career.py` and `api/contact.py`: the routes for my career and for my contact details
+- `api/interview.py`: the routes for the interview, what they take, and `ModelAtWork`
 - `api/letters.py`: the routes for letters
 - `api/desk.py`: `Desk`, which puts the saved runs and the queue together, and what the web app gets from it: `LetterSummary`, `LetterDetails` and the states
 - `api/queue.py`: `LetterQueue`, which writes the letters in the background, and `open_queue`
 - `api/board.py`: `open_ba`, which opens the real job board, and `SafeBoard`
 - `api/errors.py`: `Problem` (the form of an error), `add_error_handlers`, which turns the expected errors into answers, and `why_it_failed`, the reason of a failed letter as the web app may show it
 - `api/server.py`: `serve`, which runs the API with the web server uvicorn. It sends uvicorn's line for each request to stderr, except for the requests of a waiting page.
-- `paths.py`: the data folder with `runs.db`, `letters/`, `found-jobs.json`, `known-jobs.json`, `me.toml` and `signature.png`, and the `profile.json` of job-match-mcp
+- `files.py`: `read_json`, `write_json` and `write_text` for the small files of the app: never half a file. `read_or_put_aside` renames a damaged one and goes on without it.
+- `paths.py`: the data folder with `runs.db`, `letters/`, `found-jobs.json`, `known-jobs.json`, `career.json`, `interview.json`, `me.toml` and `signature.png`, and the `profile.json` of job-match-mcp. `Files` are the four that the web app reads and changes.
 - `arguments.py`: `parse_args`, which reads the command line, and one `...Args` class per kind of command
 - `output.py`: what the commands print, also the line for each event
 - `cli.py`: runs the commands and turns errors into exit codes
@@ -344,9 +414,10 @@ Everything else:
 - `tests/conftest.py`: the `anyio_backend` fixture (asyncio), and an autouse fixture for every test. It sets `XDG_DATA_HOME` to `tmp_path`, starts the test in `tmp_path` and removes all `LLM_...` variables, so no test touches my real files or my `.env`. `sample_files` puts the fictional files and settings there, for the tests that start a letter over the API. `demo_letters` gives the demo short letters of its own, so only one test depends on what a model has written.
 - `tests/writing.py`: for the tests of the queue, the desk and the letters in the API. `WaitingWriter` writes until the test gives it an answer, so the test can look around meanwhile.
 - `tests/person.py`: a fictional person with two jobs, for the tests of the check with my own text
+- `tests/reader.py`: for the tests of the profile, the career and the interview. `FakeReader` is a model that answers at once, and the test can change each answer.
 - `tests/pdfs.py`: reads the text and the pictures of a PDF for the tests, and has a tiny PNG and JPG as signatures
 - `tests/ba.py`: for the tests of the API. `FakeBA` is a fake job board. `local_client` asks the API as `localhost`, because a plain `TestClient` calls it `testserver` and gets a 400.
 - `tests/test_cli.py`: the commands. Fakes replace `JobsucheClient` and the service with the model, so no test needs the network. One test starts the real `cover-letter serve`. It has no profile there, so it asks no job board.
 - `tests/test_smoke.py`: the imports, and a LangGraph run that pauses and resumes from a saved file
-- `tests/test_graph.py`: the steps and their order. The other tests are named after the module they test. `tests/test_compare.py` is about `claims/compare.py`, and `tests/test_cv_compare.py` about `cv/compare.py`.
+- `tests/test_graph.py`: the steps and their order. The other tests are named after the module they test. `tests/test_compare.py` is about `claims/compare.py`, and `tests/test_cv_compare.py` about `cv/compare.py`. `tests/test_times.py` and `tests/test_sentences.py` are about `claims/`. Those of `interview/` are `test_station_times.py`, `test_interview_sentences.py` and `test_marks.py` (`check.py`), and `test_interview.py` is about the routes.
 - `.github/workflows/ci.yml`: one job, `checks`, on every push and pull request

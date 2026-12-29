@@ -1,0 +1,92 @@
+[
+  {
+    "question": "Introduce yourself in two or three sentences.",
+    "facts": [
+      {
+        "text": "Ich bin Softwareentwicklerin aus Berlin und habe fünf Jahre lang Programme für Arztpraxen entwickelt.",
+        "answers": [1],
+        "place": "About the applicant"
+      },
+      {
+        "text": "Am liebsten arbeite ich am Frontend, weil ich dort sofort sehe, was die Leute damit machen.",
+        "answers": [2],
+        "place": "About the applicant"
+      },
+      {
+        "text": "Bevor ich programmiere, zeichne ich eine Idee auf Papier und zeige sie den Leuten, die das Programm brauchen.",
+        "answers": [3],
+        "place": "About the applicant"
+      }
+    ]
+  },
+  {
+    "question": "What have you done since 07/2026?",
+    "facts": [
+      {
+        "text": "Ich habe einen Online-Kurs über Webseiten gemacht, die alle Menschen benutzen können, auch blinde Menschen. Das Gelernte habe ich an meiner Rezepte-App ausprobiert.",
+        "answers": [1],
+        "place": "Education"
+      }
+    ]
+  },
+  {
+    "question": "Your CV says 'Kalender für Arztpraxen'. What changed for the people who use it?",
+    "facts": [
+      {
+        "text": "Vor dem Kalender haben die Praxen ihre Termine auf Papier und in einer Excel-Liste geplant. Jetzt sehen alle sofort jeden Termin.",
+        "answers": [1],
+        "place": "Muster Praxissoftware GmbH (employer)"
+      },
+      {
+        "text": "Der Kalender spart den Praxen jeden Tag 30 Minuten.",
+        "answers": [1],
+        "place": "Muster Praxissoftware GmbH (employer)"
+      },
+      {
+        "text": "Mit den Werkstudenten habe ich in der ersten Woche zusammen programmiert. Danach haben sie kleine Aufgaben bekommen, und ich habe jeden Tag ihren Code angesehen.",
+        "answers": [2],
+        "place": "Muster Praxissoftware GmbH (employer)"
+      }
+    ]
+  },
+  {
+    "question": "Your CV says 'Formulare im Internet für Menschen mit einer Sehschwäche'. What did you find out?",
+    "facts": [
+      {
+        "text": "In meiner Bachelorarbeit habe ich herausgefunden, dass viele Formulare einen Fehler nur mit roter Farbe zeigen und Menschen mit einer Sehschwäche ihn deshalb übersehen. Am meisten hilft ein Text neben dem Feld.",
+        "answers": [1],
+        "place": "Education"
+      }
+    ]
+  },
+  {
+    "question": "Who uses the 'Rechnungsleser', and what did they do before?",
+    "facts": [
+      {
+        "text": "Den Rechnungsleser benutzt eine Freundin mit einem kleinen Laden. Vorher hat sie jeden Monat alle Beträge von Hand abgetippt.",
+        "answers": [1],
+        "place": "Own projects (no employer)"
+      }
+    ]
+  },
+  {
+    "question": "What was difficult about the 'Rezepte-App'?",
+    "facts": [
+      {
+        "text": "Die Rezepte-App rundet Mengen, weil zum Beispiel ein halbes Ei keinen Sinn ergibt. Sie rundet aber nur dort, wo es dem Rezept nicht schadet.",
+        "answers": [1],
+        "place": "Own projects (no employer)"
+      }
+    ]
+  },
+  {
+    "question": "Where did you use HTML, CSS and Git?",
+    "facts": [
+      {
+        "text": "Ich habe für den Kalender eine Ansicht zum Drucken gebaut, die die Praxen an die Wand hängen (HTML, CSS).",
+        "answers": [1],
+        "place": "Muster Praxissoftware GmbH (employer)"
+      }
+    ]
+  }
+]

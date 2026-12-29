@@ -6,15 +6,19 @@ new search brings it back. Nothing brings back which jobs you don't want.
 """
 
 import logging
-import os
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from job_match_agent.schema import compact_errors
 from job_match_mcp.results import Counts, FoundJob
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
+from cover_letter_agent.files import (
+    DamagedError,
+    read_json,
+    read_or_put_aside,
+    write_json,
+)
 from cover_letter_agent.heading import short_title
 
 NEW_FOR = timedelta(days=1)
@@ -83,10 +87,6 @@ class _KnownJobs(BaseModel):
     first_run: dict[str, datetime] = {}  # by the key of the search
 
 
-class _DamagedError(Exception):
-    """A file is there, but it can't be read. The text says why."""
-
-
 class FoundJobs:
     def __init__(self, last_search: Path, known_jobs: Path) -> None:
         self._last_search_file = last_search
@@ -139,26 +139,16 @@ class FoundJobs:
         """A file that can't be read only costs a new search. So it stops nothing."""
         file = self._last_search_file
         try:
-            return _read(file, _LastSearch)
-        except _DamagedError as exc:
+            return read_json(file, _LastSearch) or _LastSearch()
+        except DamagedError as exc:
             logger.warning("%s: %s. Search again to replace it", file, exc)
             return _LastSearch()
 
     def _known_jobs(self) -> _KnownJobs:
         """A file that can't be read gets another name, so that no save replaces it."""
-        file = self._known_jobs_file
-        try:
-            return _read(file, _KnownJobs)
-        except _DamagedError as exc:
-            kept = file.with_suffix(".broken")
-            os.replace(file, kept)
-            logger.warning(
-                "%s: %s. It is %s now, and the jobs that you have hidden are back",
-                file,
-                exc,
-                kept.name,
-            )
-            return _KnownJobs()
+        hint = "and the jobs that you have hidden are back"
+        known = read_or_put_aside(self._known_jobs_file, _KnownJobs, hint)
+        return known or _KnownJobs()
 
 
 def _new_jobs(search: UsedSearch | None, known: _KnownJobs) -> set[str]:
@@ -174,21 +164,5 @@ def _new_jobs(search: UsedSearch | None, known: _KnownJobs) -> set[str]:
     return {ref for ref, found_at in known.first_found.items() if found_at > since}
 
 
-def _read[T: BaseModel](file: Path, form: type[T]) -> T:
-    """An empty one if there is no file. Raises ``_DamagedError``."""
-    try:
-        return form.model_validate_json(file.read_bytes())
-    except FileNotFoundError:
-        return form()
-    except OSError as exc:
-        raise _DamagedError(exc.strerror) from None
-    except ValidationError as exc:
-        raise _DamagedError(compact_errors(exc)) from None
-
-
 def _write(file: Path, content: BaseModel) -> None:
-    """First a new file, then the exchange. So a crash never leaves half a file."""
-    file.parent.mkdir(parents=True, exist_ok=True)
-    new = file.with_suffix(".new")
-    new.write_text(content.model_dump_json(), encoding="utf-8")
-    os.replace(new, file)
+    write_json(file, content, "the list of jobs")

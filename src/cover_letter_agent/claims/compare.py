@@ -13,11 +13,14 @@ from cover_letter_agent.claims.names import has_name, short_name, without_names
 from cover_letter_agent.claims.sentences import claims_in
 from cover_letter_agent.claims.technologies import Technologies, shows
 from cover_letter_agent.claims.times import (
+    dates_with_month,
     has_end,
     has_period,
     lengths,
     lengths_shown,
+    month_dates,
     numbers,
+    without_months,
 )
 from cover_letter_agent.inputs.load import Inputs
 from cover_letter_agent.inputs.me import Place
@@ -63,6 +66,7 @@ _ALONE = re.compile(
 type Kind = Literal[
     "technology",
     "number",
+    "date",
     "time",
     "company",
     "degree",
@@ -152,6 +156,8 @@ class Comparison:
         if claim.kind == "number":
             wanted = set(numbers(claim.words).values())
             return not wanted.isdisjoint(numbers(fact.text).values())
+        if claim.kind == "date":
+            return month_dates(claim.words) <= month_dates(fact.text)
         if claim.kind == "time":
             jobs = [fact.text] if fact.kind == "work" else []
             shown = lengths_shown([fact.text], jobs, self._today)
@@ -320,6 +326,15 @@ class Comparison:
                 reason = f"{technology} is not in {for_technologies.name}"
                 yield Found(technology, reason, "technology")
 
+        # Each number of "Juni 2021" can be right and the date still wrong: your job
+        # began in March 2021 and ended in June 2026.
+        shown_dates = {d for f in for_numbers.facts for d in month_dates(f.text)}
+        shown_years = {n for f in for_numbers.facts for n in numbers(f.text).values()}
+        for words in dates_with_month(rest):
+            # Without the year, the numbers below report it.
+            if words[-4:] in shown_years and not month_dates(words) <= shown_dates:
+                yield Found(words, f"{words} is not in {for_numbers.name}", "date")
+
         for_times = self._for_times(
             sentence, technologies, for_numbers, is_first=is_first
         )
@@ -334,7 +349,7 @@ class Comparison:
                     reason = f'"{words}"{about} doesn\'t follow from {source.name}'
                     yield Found(words, reason, "time")
 
-        for words, number in numbers(rest).items():
+        for words, number in numbers(without_months(rest)).items():
             if not _has_number(for_numbers, number):
                 reason = f"the number {number} is not in {for_numbers.name}"
                 yield Found(words, reason, "number")

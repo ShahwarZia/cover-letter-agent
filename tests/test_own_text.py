@@ -1,6 +1,7 @@
 """What I may type into a letter, and what the check says about it."""
 
 import random
+import time
 from collections.abc import Sequence
 from datetime import date
 
@@ -9,6 +10,7 @@ from person import BEFORE, CLINIC, INPUTS, INTRO, JOB, LETTER, NOW
 
 from cover_letter_agent.claims.check import Claim, check_paragraphs
 from cover_letter_agent.inputs.load import Inputs
+from cover_letter_agent.inputs.me import Me, Place
 from cover_letter_agent.writer.types import Paragraph
 
 TEXTS = [paragraph.text for paragraph in LETTER]
@@ -106,7 +108,10 @@ def test_a_false_change(number: int, old: str, new: str, reason: str) -> None:
         ),
         ("2014 habe ich meinen Bachelor in Medieninformatik abgeschlossen.", "F13"),
         ("In einem weiteren eigenen Projekt habe ich mit FastAPI gearbeitet.", "F10"),
-        ("Ich kann ab dem 1. Juni 2027 bei Ihnen anfangen.", "F12"),
+        ("Ich gebe meine Masterarbeit im Mai 2027 ab.", "F12"),
+        ("Ich gebe meine Masterarbeit am 31.05.2027 ab.", "F12"),
+        # F1 names 2024 too, but not this month.
+        ("Mein Studium geht noch bis Mai 2027, seit Mai 2022 arbeite ich.", "F1 F12"),
         ("Insgesamt bringe ich über sieben Jahre Erfahrung mit.", "F1 F7"),
         # No name and no number: nothing to show, and no problem.
         ("Ich arbeite gern im Team und erkläre Dinge verständlich.", ""),
@@ -118,28 +123,53 @@ def test_a_new_paragraph_that_is_true(text: str, facts: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("text", "words", "reason"),
+    ("text", "facts", "words", "reason"),
     [
         (
             "Ich habe auch mit FastAPI gearbeitet.",
+            "",
             "FastAPI",
             '"FastAPI" is only in F10 (own projects)',
         ),
         (
             "Meine Gehaltsvorstellung liegt bei 52.000 Euro im Jahr.",
+            "",
             "52.000",
             '"52.000" is in none of your facts',
         ),
         (
             "Insgesamt bringe ich zehn Jahre Erfahrung als Entwicklerin mit.",
+            "",
             "zehn Jahre",
             '"zehn Jahre" is in none of your facts',
         ),
+        # F12 says "Mai 2027". So I see the right month next to my sentence.
+        (
+            "Ich kann ab dem 1. Juni 2027 bei Ihnen anfangen.",
+            "F12",
+            "Juni 2027",
+            '"Juni 2027" is in none of your facts',
+        ),
+        (
+            "Ich kann ab dem 01.06.2027 bei Ihnen anfangen.",
+            "F12",
+            "06.2027",
+            '"06.2027" is in none of your facts',
+        ),
+        # Without the year, one hint is enough.
+        (
+            "Ich kann ab 03/2028 bei Ihnen anfangen.",
+            "",
+            "2028",
+            '"2028" is in none of your facts',
+        ),
     ],
 )
-def test_a_new_paragraph_that_no_fact_shows(text: str, words: str, reason: str) -> None:
-    facts, claims = _check([*TEXTS, text])
-    assert facts == [""]
+def test_a_new_paragraph_that_no_fact_shows(
+    text: str, facts: str, words: str, reason: str
+) -> None:
+    found, claims = _check([*TEXTS, text])
+    assert found == [facts]
     assert claims == [Claim(paragraph=5, words=words, reason=reason, typed=True)]
 
 
@@ -275,3 +305,30 @@ def test_random_changes_never_break_the_check() -> None:
         texts[chance.randrange(4)] = " ".join(some)
         chance.shuffle(texts)
         _check(texts)
+
+
+def test_60_facts_of_the_longest_size() -> None:
+    """The search compares each sentence with many groups of facts. Without the caches
+    in ``claims/``, this takes 15 times as long, and the API can do nothing else then.
+    """
+    names = "Vue 3, TypeScript, Nuxt, Python, Docker, MySQL, Redis, Kafka".split(", ")
+    facts = {}
+    for i in range(1, 61):
+        some = ", ".join(names[(i + step) % 8] for step in (0, 2, 5))
+        text = f"Von {2000 + i % 25} bis {2001 + i % 25} habe ich mit {some} "
+        text += f"für {i * 7 + 3} Kunden Programme gebaut und geprüft. "
+        facts[f"F{i}"] = (text * 5)[:399] + "."
+    kinds = [
+        *(Place(kind="work", employer=f"Firma {i} GmbH") for i in range(8)),
+        Place(kind="own_project"),
+    ]
+    places = {fact_id: kinds[i % 9] for i, fact_id in enumerate(facts)}
+    me = Me(contact=INPUTS.me.contact, facts=facts, places=places)
+    inputs = INPUTS.model_copy(update={"me": me})
+    mine = "Seit 2015 kenne ich Kafka und Redis. Ich habe 24 und 38 Kunden betreut."
+
+    start = time.process_time()
+    [found, *_], claims = _check([mine] * 4, [], inputs)
+    assert time.process_time() - start < 5
+    assert found
+    assert str(claims[0]) == 'paragraph 1: "24" is only in F3 (Firma 2)'

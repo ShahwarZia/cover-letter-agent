@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Iterable
+from functools import lru_cache
 
 from job_match_agent.text import normalize, phrase_pattern
 
@@ -16,6 +17,9 @@ def short_name(company: str) -> str:
     return _CITY_OR_LEGAL_FORM.split(company, maxsplit=1)[0].strip() or company
 
 
+# The search for facts asks the same many times. Without this and the other caches in
+# claims/, the check of one edited letter takes minutes with 60 facts.
+@lru_cache(maxsize=20_000)
 def has_name(text: str, name: str) -> bool:
     """An ad can come without the name of a company. No text has that one."""
     return name != "" and phrase_pattern(name).search(normalize(text)) is not None

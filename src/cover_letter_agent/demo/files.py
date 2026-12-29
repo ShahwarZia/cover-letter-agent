@@ -12,6 +12,13 @@ JOBS = _DEMO / "jobs"  # one ad per file, in the form in which the BA sends it
 # say a wrong number of years after a while.
 ME_FILE = _DEMO / "me.toml"
 PROFILE_FILE = _DEMO / "profile.json"
+# What her CV says, and the interview about it. Her answers are typed in already, so you
+# only have to click. The interview repeats the stations, and a test compares the two.
+CAREER_FILE = _DEMO / "career.json"
+INTERVIEW_FILE = _DEMO / "interview.json"
+# What the model of the demo makes from her answers. Written by hand, not by a model.
+# One sentence has a number that she never said, so you see what a mark looks like.
+SENTENCES_FILE = _DEMO / "sentences.json"
 # Drawn for her. So you see how a signature comes into the letter with the approval.
 SIGNATURE_FILE = _DEMO / "signature.png"
 

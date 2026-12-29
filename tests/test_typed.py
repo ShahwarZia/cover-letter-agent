@@ -118,6 +118,9 @@ def test_a_date_with_another_month_is_a_typed_fact() -> None:
     sentence = "Ich kann ab dem 1. Juni 2027 anfangen."
     assert _check(_added(4, sentence)).typed == {"T1": sentence}
     assert _check(_added(4, sentence.replace("Juni", "Mai"))).typed == {}
+    # In small letters, the check of the words doesn't find the month.
+    small = "Ich kann ab juni 2027 anfangen."
+    assert _check(_added(4, small)).typed == {"T1": small}
 
 
 def test_a_changed_invitation_is_a_sentence_of_mine() -> None:

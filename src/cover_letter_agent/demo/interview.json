@@ -1,0 +1,109 @@
+{
+  "topics": [
+    {
+      "kind": "about_me",
+      "questions": [
+        {
+          "text": "Introduce yourself in two or three sentences.",
+          "answer": "im a developer from berlin. 5 years of software for doctors, before that i studied media informatics"
+        },
+        {
+          "text": "What kind of work do you like most, and why?",
+          "answer": "frontend, because i see at once what people do with it"
+        },
+        {
+          "text": "How do you work? Tell one example.",
+          "answer": "first i draw it on paper and show it to the people who need it. only then i start to code"
+        }
+      ]
+    },
+    {
+      "kind": "gap",
+      "gap": {"start": "07/2026"},
+      "questions": [
+        {
+          "text": "What have you done since 07/2026?",
+          "answer": "was ill for a few weeks. then an online course about websites that everybody can use, also blind people, and i tried it out with my recipe app"
+        }
+      ]
+    },
+    {
+      "kind": "station",
+      "station": {
+        "kind": "work",
+        "title": "Softwareentwicklerin",
+        "place": "Muster Praxissoftware GmbH",
+        "time": "03/2021 – 06/2026",
+        "lines": [
+          "Kalender für Arztpraxen (Vue 3, TypeScript)",
+          "Suche nach Patienten (PostgreSQL)",
+          "Automatische Tests im Browser (Playwright)",
+          "Einarbeitung von zwei Werkstudenten"
+        ]
+      },
+      "questions": [
+        {
+          "text": "Your CV says 'Kalender für Arztpraxen'. What changed for the people who use it?",
+          "answer": "before they had paper and an excel list, and 2 people wrote into the same field. now everybody sees all appointments at once, saves a lot of time"
+        },
+        {
+          "text": "Your CV says 'Einarbeitung von zwei Werkstudenten'. How did you do that?",
+          "answer": "first week we programmed together, then small tasks and i looked at the code every day"
+        }
+      ]
+    },
+    {
+      "kind": "station",
+      "station": {
+        "kind": "education",
+        "title": "B.Sc. Medieninformatik",
+        "place": "Muster Hochschule Berlin",
+        "time": "10/2017 – 02/2021",
+        "lines": ["Bachelorarbeit: Formulare im Internet für Menschen mit einer Sehschwäche"]
+      },
+      "questions": [
+        {
+          "text": "Your CV says 'Formulare im Internet für Menschen mit einer Sehschwäche'. What did you find out?",
+          "answer": "many forms show a mistake only with red color and people dont see it. a text next to the field helps most"
+        }
+      ]
+    },
+    {
+      "kind": "station",
+      "station": {
+        "kind": "own_project",
+        "title": "Rechnungsleser",
+        "lines": ["Liest Rechnungen als PDF und schreibt die Beträge in eine Tabelle (Python)"]
+      },
+      "questions": [
+        {
+          "text": "Who uses the 'Rechnungsleser', and what did they do before?",
+          "answer": "a friend with a small shop. she typed all of it by hand every month"
+        }
+      ]
+    },
+    {
+      "kind": "station",
+      "station": {
+        "kind": "own_project",
+        "title": "Rezepte-App",
+        "lines": ["Rechnet Rezepte auf die Zahl der Personen um (Vue 3, TypeScript)"]
+      },
+      "questions": [
+        {
+          "text": "What was difficult about the 'Rezepte-App'?",
+          "answer": "half an egg makes no sense. so i round, but only where it doesnt hurt the recipe"
+        }
+      ]
+    },
+    {
+      "kind": "skills",
+      "questions": [
+        {
+          "text": "Where did you use HTML, CSS and Git?",
+          "answer": "html and css for the print view of the calendar at Muster Praxissoftware, the offices hang it on the wall. git every day"
+        }
+      ]
+    }
+  ]
+}

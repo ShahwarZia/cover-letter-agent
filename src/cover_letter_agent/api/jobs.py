@@ -5,7 +5,6 @@ your profile, in the same way as for Claude. ``FoundJobs`` remembers the list.
 """
 
 from collections.abc import Sequence
-from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
@@ -29,6 +28,7 @@ from cover_letter_agent.api.errors import Problem
 from cover_letter_agent.api.sources import Sources
 from cover_letter_agent.found_jobs import FoundJobs, JobList, UsedSearch
 from cover_letter_agent.inputs.load import load_saved_profile
+from cover_letter_agent.paths import Files
 
 # job-match-mcp reads 30 ads, because its answer goes to a model. You look through the
 # list yourself, so it can be longer. But each ad is one request to the job board.
@@ -59,9 +59,9 @@ def _sources(request: Request) -> Sources:
     return sources
 
 
-def _profile_file(request: Request) -> Path:
-    profile_file: Path = request.app.state.profile_file
-    return profile_file
+def _files(request: Request) -> Files:
+    files: Files = request.app.state.files
+    return files
 
 
 def _found_jobs(request: Request) -> FoundJobs:
@@ -73,12 +73,12 @@ def _found_jobs(request: Request) -> FoundJobs:
 # Depends() first and passes in what it returns.
 Board = Annotated[JobBoard, Depends(_board)]
 MySources = Annotated[Sources, Depends(_sources)]
-MyProfileFile = Annotated[Path, Depends(_profile_file)]
+MyFiles = Annotated[Files, Depends(_files)]
 MyFoundJobs = Annotated[FoundJobs, Depends(_found_jobs)]
 
 
-def _profile(profile_file: MyProfileFile) -> Profile:
-    return load_saved_profile(profile_file)
+def _profile(files: MyFiles) -> Profile:
+    return load_saved_profile(files.profile)
 
 
 MyProfile = Annotated[Profile, Depends(_profile)]

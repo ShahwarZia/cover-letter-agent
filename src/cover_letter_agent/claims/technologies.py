@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Iterable, Iterator
+from functools import lru_cache
 
 from job_match_agent.text import normalize, phrase_pattern
 
@@ -62,6 +63,7 @@ class Technologies:
         return pattern.findall(text), pattern.sub(" ", text)
 
 
+@lru_cache(maxsize=20_000)
 def shows(fact: str, technology: str) -> bool:
     name = phrase_pattern(_one_name(technology))
     return name.search(normalize(_one_name(fact))) is not None
@@ -91,6 +93,7 @@ def _spelled_like_one(text: str) -> list[str]:
     ]
 
 
+@lru_cache(maxsize=20_000)
 def _one_spelling(text: str) -> str:
     """Without ".js", a version and the "s" of "LLMs", for a name or a whole text.
 

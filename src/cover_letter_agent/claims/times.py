@@ -3,6 +3,7 @@
 import re
 from collections.abc import Sequence
 from datetime import date
+from functools import lru_cache
 
 from job_match_agent.text import normalize
 
@@ -38,6 +39,14 @@ _BEFORE_A_DATE = (
     r"|jahresende|voraussichtlich) )*"
     r"(?:\d\d?\. ?(?=\d\d?\.|[a-z]))?"  # the day
 )
+# The same in a text as you read it, not normalized.
+_WITH_MONTH = re.compile(
+    rf"(?<!\w)(?:{MONTH_NAME} ?|(?:0?[1-9]|1[0-2])[./])(?:19|20)\d\d(?!\w)"
+)
+# The "06." in "06.2021", and the "01.06." in "01.06.2021"
+_MONTH_NUMBER = re.compile(
+    r"(?<!\w)(?:\d\d?\.)?(?:0?[1-9]|1[0-2])[./](?=(?:19|20)\d\d(?!\w))"
+)
 _SINCE = re.compile(r"\bseit\b")
 _SINCE_DATE = re.compile(rf"\bseit {_BEFORE_A_DATE}{_DATE_PARTS}")
 # Only with a date: "bis auf eine Sekunde" is no end of a job.
@@ -47,10 +56,16 @@ _UNTIL_TODAY = re.compile(r"\bbis (?:heute|jetzt)\b")
 
 def lengths(text: str) -> dict[str, Length]:
     """By their words in the text: "vier Jahren" is 4 years."""
-    return {
-        match.group(): (_count(match.group(1)), "year" if match["year"] else "month")
+    return dict(_lengths(text))
+
+
+# The caches return tuples, because everybody who asks gets the same object.
+@lru_cache(maxsize=5_000)
+def _lengths(text: str) -> tuple[tuple[str, Length], ...]:
+    return tuple(
+        (match.group(), (_count(match.group(1)), "year" if match["year"] else "month"))
         for match in _LENGTH.finditer(text)
-    }
+    )
 
 
 def lengths_shown(
@@ -69,6 +84,16 @@ def month_dates(text: str) -> set[tuple[int, int]]:
     """Year and month of each date that names a month: "Juni 2027", "06/2027"."""
     dates = (_when(*parts) for parts in _DATE.findall(normalize(text)))
     return {(year, month) for year, month in dates if month}
+
+
+def dates_with_month(text: str) -> list[str]:
+    """As they stand in the text: "Juni 2021", "06/2021"."""
+    return [match.group() for match in _WITH_MONTH.finditer(text)]
+
+
+def without_months(text: str) -> str:
+    """ "06/2021" becomes "2021", so that the 06 is no number of its own."""
+    return _MONTH_NUMBER.sub("", text)
 
 
 def has_period(fact: str, today: date) -> bool:
@@ -90,9 +115,13 @@ def numbers(text: str) -> dict[str, str]:
 
     Without the lengths of time, and without the day of a date.
     """
+    return {words: words.replace(".", "") for words in _numbers(text)}
+
+
+@lru_cache(maxsize=5_000)
+def _numbers(text: str) -> tuple[str, ...]:
     rest = _DAY.sub(" ", _LENGTH.sub(" ", text))
-    found = re.findall(r"(?<!\w)\d+(?:\.\d{3}(?!\d))*(?:,\d+)?(?!\w)", rest)
-    return {words: words.replace(".", "") for words in found}
+    return tuple(re.findall(r"(?<!\w)\d+(?:\.\d{3}(?!\d))*(?:,\d+)?(?!\w)", rest))
 
 
 def _count(word: str) -> int:
@@ -124,6 +153,7 @@ def _until_today(plain: str) -> bool:
     return end_year < year or (end_year == year and not 0 < month < end_month)
 
 
+@lru_cache(maxsize=5_000)
 def _months(fact: str, today: date) -> range:
     """From the first to the last date in a fact, counted from year 0.
 

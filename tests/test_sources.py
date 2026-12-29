@@ -13,7 +13,9 @@ from cover_letter_agent.api.app import create_app
 from cover_letter_agent.api.sources import demo_sources
 from cover_letter_agent.demo.board import DemoBoard
 from cover_letter_agent.paths import (
+    career_file,
     found_jobs_file,
+    interview_file,
     known_jobs_file,
     letters_folder,
     me_file,
@@ -81,7 +83,7 @@ def test_the_demo_works_although_all_of_mine_is_broken(
     """A letter gets from the click to the PDF, and in the end nothing is left."""
     signature = signature_file().with_suffix(".jpg")
     mine = [profile_file(), me_file(), signature, runs_db(), found_jobs_file()]
-    mine += [known_jobs_file(), Path(".env")]
+    mine += [known_jobs_file(), career_file(), interview_file(), Path(".env")]
     for file in mine:
         file.parent.mkdir(exist_ok=True)
         file.write_text("broken")
@@ -95,8 +97,11 @@ def test_the_demo_works_although_all_of_mine_is_broken(
     # would stay after a kill, because then uvicorn ends the program at once.
     assert list(temporary.iterdir()) == []
     with local_client(app) as api:
-        ready = {"demo": True, "profile": "ok", "me": "ok", "model": "ok"}
+        parts = ("profile", "contact", "me", "model")
+        ready = {"demo": True} | dict.fromkeys(parts, "ok")
         assert api.get("/setup").json() == ready
+        assert api.get("/career").json()["stations"][0]["time"] == "03/2021 – 06/2026"
+        assert api.get("/interview").json()["topics"]
         assert api.get("/jobs").json()["jobs"] == []
         found = api.post("/jobs/search", json={}).json()
         assert [job["ref"] for job in found["jobs"]][0] == REFS[0]

@@ -1,7 +1,7 @@
 """The profile from a CV, asked over HTTP as the web app does it."""
 
 import json
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from dataclasses import replace
 from functools import partial
 from io import BytesIO
@@ -14,20 +14,14 @@ from ba import FakeBA, local_client
 from fastapi.testclient import TestClient
 from httpx2 import Response  # the answers of TestClient
 from job_match_agent.cv import MAX_CV_BYTES
-from job_match_agent.llm.chat import (
-    AssistantMessage,
-    ChatResult,
-    JsonObject,
-    Message,
-    ToolSpec,
-)
 from pypdf import PdfWriter
+from reader import JOB, STUDIES, VISIBLE, FakeReader
 
 from cover_letter_agent.api.app import create_app
 from cover_letter_agent.api.sources import demo_sources, my_sources
 from cover_letter_agent.demo.files import PROFILE_FILE
 from cover_letter_agent.llm.client import OpenAIChat
-from cover_letter_agent.paths import me_file, profile_file
+from cover_letter_agent.paths import career_file, me_file, profile_file
 
 # The person of the sample.
 CV = "Mara Beispiel 🎨\n030 23125001\n\nVue 3, TypeScript"
@@ -39,39 +33,6 @@ PIECES = [
     {"text": "030 23125001", "hidden": True},
     {"text": "\n\nVue 3, TypeScript", "hidden": False},
 ]
-
-
-class FakeReader:
-    """A model that has read the CV. Change ``answer`` to get another profile."""
-
-    def __init__(self) -> None:
-        self.answer: dict[str, object] = {
-            "search_terms": ["Webentwickler"],
-            "city": "Hamburg",  # of the employer
-            "skills": ["Vue 3", "Rust", "Docker"],
-            "roles": [
-                {"title": "Softwareentwicklerin", "start_year": 2022, "end_year": 2026}
-            ],
-            "education": [],
-            "languages": [{"language": "Englisch", "level": "C2"}],
-        }
-        self.asked: list[str] = []  # all that each request has told the model
-
-    async def chat(
-        self,
-        messages: Sequence[Message],
-        tools: Sequence[ToolSpec] = (),
-        response_format: JsonObject | None = None,
-    ) -> ChatResult:
-        self.asked.append("\n".join(message.content for message in messages))
-        return ChatResult(
-            message=AssistantMessage(content=json.dumps(self.answer)),
-            done_reason="stop",
-            prompt_tokens=0,
-            cached_prompt_tokens=0,
-            output_tokens=0,
-            duration_s=0.0,
-        )
 
 
 @pytest.fixture
@@ -119,7 +80,7 @@ def test_without_any_name_it_asks_for_one(
     answer = _upload(api, CV.encode())
     assert answer.status_code == 409
     assert answer.json() == {"detail": "say your name, so that the app can hide it"}
-    assert caplog.messages == [f"{me_file()}: No such file or directory"]
+    assert caplog.messages == [f"{me_file()}: there are no contact details yet"]
     assert _visible(_upload(api, CV.encode(), name="Mara Beispiel")).startswith("█ █")
 
 
@@ -182,14 +143,6 @@ def test_nothing_of_the_cv_is_left(
     assert sorted(tmp_path.rglob("*")) == before
 
 
-# What is left of the CV of the sample person after the first step.
-VISIBLE = """\
-2022 – 2026 Softwareentwicklerin, Muster Web GmbH, Hamburg
-Vue 3, Rust, TypeScript, PostgreSQL, Git
-B.Sc. Medieninformatik
-Deutsch: Muttersprache, Englisch: C2"""
-
-
 def _draft(api: TestClient, text: str = VISIBLE) -> Response:
     return api.post("/profile/draft", json={"text": text})
 
@@ -225,18 +178,26 @@ def test_my_saved_profile_stays_and_i_see_what_has_changed(
             "languages": [{"language": "Englisch", "level": "C1"}],
         },
         "left_out": [{"field": "skills", "value": "Docker", "reason": "not in the CV"}],
+        "career": {
+            "career": {"stations": [JOB, STUDIES]},
+            "new": [],
+            "gone": [],
+            "left_out": [],
+        },
     }
     assert profile_file().read_bytes() == before  # it saves nothing
-    [asked] = reader.asked
-    assert f"<cv>\n{VISIBLE}\n</cv>" in asked
-    assert "Mara" not in asked  # it gets nothing else about me
+    assert not career_file().exists()
+    assert len(reader.asked) == 2  # the profile and the career
+    for asked in reader.asked:
+        assert f"<cv>\n{VISIBLE}\n</cv>" in asked
+        assert "Mara" not in asked  # it gets nothing else about me
 
 
 def test_without_a_saved_profile_i_start_with_the_new_one(
     api: TestClient, reader: FakeReader
 ) -> None:
     assert api.get("/profile").status_code == 409
-    reader.answer["city"] = "Bremen"  # not in the CV, but I don't have to know that
+    reader.profile["city"] = "Bremen"  # not in the CV, but I don't have to know that
     empty: dict[str, list[object]] = {
         "search_terms": [],
         "skills": [],
@@ -300,9 +261,10 @@ def test_an_answer_that_is_no_profile(
     api: TestClient, reader: FakeReader, caplog: pytest.LogCaptureFixture
 ) -> None:
     """My saved profile is fine, so the 409 for it would be wrong."""
-    reader.answer = {"search_terms": "Geheim"}
+    reader.profile = {"search_terms": "Geheim"}
     answer = _draft(api)
     assert (answer.status_code, answer.json()) == (502, NO_ANSWER)
+    assert len(reader.asked) == 1  # without a profile, nobody needs the career
     [message] = caplog.messages
     assert message.startswith("The model's profile is not valid: search_terms: ")
     assert "Geheim" not in message
@@ -410,7 +372,7 @@ def test_the_demo_saves_into_a_copy() -> None:
         chosen = _choose(api)
         assert api.put("/profile", json=chosen).status_code == 200
         assert api.get("/profile").json() == chosen
-        copy: Path = app.state.profile_file
+        copy: Path = app.state.files.profile
         assert json.loads(copy.read_bytes()) == chosen
     assert not copy.parent.exists()
     assert PROFILE_FILE.read_bytes() == before
