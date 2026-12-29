@@ -78,18 +78,18 @@ def facts_of(station: Station, facts: Facts) -> dict[str, Place]:
 
     A fact doesn't say to which project or degree it belongs, so these get all of them.
     """
-    employer = _employer(station.place)
     found = ((text, facts.places[fact_id]) for fact_id, text in facts.texts.items())
     return {
         text: place
         for text, place in found
         if place.kind == station.kind
-        and (place.kind != "work" or _employer(place.employer) == employer)
+        and (place.kind != "work" or same_employer(place.employer, station.employer))
     }
 
 
-def _employer(name: str) -> str:
-    return normalize(short_name(name))
+def same_employer(name: str, other: str) -> bool:
+    """Also if only one of them has the legal form or the city."""
+    return normalize(short_name(name)) == normalize(short_name(other))
 
 
 def _numbers(text: str) -> set[str]:

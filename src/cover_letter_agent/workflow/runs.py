@@ -170,7 +170,7 @@ class NotReviewedError(Exception):
 
 
 class ContactDetailsError(Exception):
-    """A send back would give your contact details to the model.
+    """A send back or an answer would give your contact details to the model.
 
     The message names the fields, never their values.
     """
@@ -400,8 +400,8 @@ class LetterRuns:
             self._pick_writer(inputs.job)
             # Also the older copy, because the letter can still hold an old address.
             contacts = (inputs.me.contact, saved.me.contact)
-            _refuse_contact_details("the letter", letter.text, contacts)
-            _refuse_contact_details("your comment", decision.text, contacts)
+            refuse_contact_details("the letter", letter.text, contacts)
+            refuse_contact_details("your comment", decision.text, contacts)
         answer = Answer(**decision.model_dump(), inputs=inputs)
         unseen_heading = _lacks_heading(state)
         if letter.status != "waiting" or unseen_heading:
@@ -591,7 +591,7 @@ def _lacks_heading(state: LetterState) -> bool:
     return "subject" not in state
 
 
-def _refuse_contact_details(where: str, text: str, contacts: Sequence[Contact]) -> None:
+def refuse_contact_details(where: str, text: str, contacts: Sequence[Contact]) -> None:
     fields = {field for contact in contacts for field in contact.found_in(text)}
     if fields:
         raise ContactDetailsError(where, sorted(fields))

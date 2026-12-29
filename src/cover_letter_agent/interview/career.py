@@ -36,6 +36,11 @@ class Station(BaseModel):
         Annotated[str, StringConstraints(min_length=1, max_length=MAX_LINE)], ...
     ] = Field(default=(), max_length=MAX_LINES)
 
+    @property
+    def employer(self) -> str:
+        """For a job. A CV sometimes names no company, for example for "Freelancer"."""
+        return self.place or self.title
+
 
 class Career(BaseModel):
     model_config = ConfigDict(frozen=True)

@@ -26,9 +26,13 @@ _IN_WORDS: dict[Level | None, str] = {
 
 def system_prompt(languages: Sequence[Language]) -> str:
     """The rules. The letter must not sound better than your German."""
-    level = profile_levels(languages).get("German") or "B2"
     # Not format(): it would fail on any other brace in the rules.
-    return _RULES.read_text(encoding="utf-8").replace("{level}", level)
+    rules = _RULES.read_text(encoding="utf-8")
+    return rules.replace("{level}", german_level(languages))
+
+
+def german_level(languages: Sequence[Language]) -> Level:
+    return profile_levels(languages).get("German") or "B2"
 
 
 def user_prompt(request: LetterRequest) -> str:

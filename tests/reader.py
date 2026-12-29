@@ -50,6 +50,7 @@ class FakeReader:
         }
         self.career: dict[str, object] = {"stations": [JOB, STUDIES]}
         self.questions: dict[str, object] = {"stations": []}
+        self.sentences: dict[str, object] = {"facts": []}
         self.asked: list[str] = []  # all that each request has told the model
         # What happens while the model is writing.
         self.meanwhile: Callable[[], None] = lambda: None
@@ -68,6 +69,8 @@ class FakeReader:
             answer = self.career
         elif "like a good interviewer" in asked:
             answer = self.questions
+        elif "a person's answers into facts" in asked:
+            answer = self.sentences
         return ChatResult(
             message=AssistantMessage(content=json.dumps(answer)),
             done_reason="stop",

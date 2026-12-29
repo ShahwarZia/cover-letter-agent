@@ -20,6 +20,8 @@ from cover_letter_agent.files import NotSavedError
 from cover_letter_agent.inputs.job import JobBoardError, JobError, JobGoneError
 from cover_letter_agent.inputs.load import NoProfileError
 from cover_letter_agent.inputs.me import MeError, NoContactError, NoFactsError
+from cover_letter_agent.interview.answers import OtherQuestionsError
+from cover_letter_agent.interview.topics import UnknownTopicError
 from cover_letter_agent.llm.client import ServiceError
 from cover_letter_agent.llm.settings import SettingsError
 from cover_letter_agent.workflow.runs import (
@@ -90,6 +92,13 @@ class NoCareerError(Exception):
 
     def __init__(self) -> None:
         super().__init__("there is no career yet, make one from your CV first")
+
+
+class NoAnswerError(Exception):
+    """You haven't typed anything in this topic, so the model could only invent it."""
+
+    def __init__(self) -> None:
+        super().__init__("answer at least one question of this topic first")
 
 
 class BusyError(Exception):
@@ -200,6 +209,10 @@ def add_error_handlers(app: FastAPI) -> None:
     async def no_letter(_: Request, exc: UnknownRunError) -> JSONResponse:
         return _answer(404, "there is no such letter")
 
+    @app.exception_handler(UnknownTopicError)
+    async def no_topic(_: Request, exc: UnknownTopicError) -> JSONResponse:
+        return _answer(404, "there is no such topic any more, load the interview again")
+
     @app.exception_handler(NoFileError)
     async def no_file(_: Request, exc: NoFileError) -> JSONResponse:
         return _answer(404, "there is no PDF of this letter")
@@ -214,11 +227,13 @@ def add_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(ContactDetailsError)
     @app.exception_handler(CvProblemError)
     @app.exception_handler(BusyError)
+    @app.exception_handler(NoAnswerError)
     @app.exception_handler(NoCareerError)
     @app.exception_handler(NoDecisionError)
     @app.exception_handler(NoNameError)
     @app.exception_handler(NothingToRetryError)
     @app.exception_handler(NotReviewedError)
+    @app.exception_handler(OtherQuestionsError)
     @app.exception_handler(OutdatedError)
     async def not_possible_now(_: Request, exc: Exception) -> JSONResponse:
         return _answer(409, str(exc))

@@ -197,10 +197,8 @@ def _skill_topics(old: Interview, known: Known) -> Iterator[Topic]:
 
 def _when(topic: Topic, today: date) -> tuple[int, int]:
     """For the order. One without a time comes last."""
-    if topic.gap:
-        text = f"{topic.gap.start} – {topic.gap.end or 'heute'}"
-    else:
-        text = topic.station.time if topic.station else ""
+    dated = topic.gap or topic.station
+    text = dated.time if dated else ""
     months = read_time(text, today)
     if months is None:
         year = start_year(text) or 0  # "2020" for a degree
