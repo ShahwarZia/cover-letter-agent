@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from cover_letter_agent.api.desk import Desk, LetterDetails, LetterSummary
 from cover_letter_agent.api.errors import Problem
-from cover_letter_agent.api.jobs import Board, MySources
+from cover_letter_agent.api.jobs import Board, MyProfileFile, MySources
 from cover_letter_agent.inputs.load import load_inputs
 from cover_letter_agent.workflow.state import Decision
 
@@ -53,7 +53,11 @@ router = APIRouter(prefix="/letters")
     },
 )
 async def start_letter(
-    new: NewLetter, desk: MyDesk, board: Board, sources: MySources
+    new: NewLetter,
+    desk: MyDesk,
+    board: Board,
+    sources: MySources,
+    profile_file: MyProfileFile,
 ) -> LetterDetails:
     """Starts a letter and answers at once. The letter is written in the background.
 
@@ -65,9 +69,7 @@ async def start_letter(
     if letter is None:
         # Not in the desk: the job board can take many seconds, and no other request
         # about a letter could be answered in that time.
-        inputs = await load_inputs(
-            new.ref, board, sources.profile_file, sources.me_file
-        )
+        inputs = await load_inputs(new.ref, board, profile_file, sources.me_file)
         letter = await desk.start(inputs)
     return letter
 

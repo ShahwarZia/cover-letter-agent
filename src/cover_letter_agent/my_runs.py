@@ -45,15 +45,22 @@ def open_my_runs(report: Report) -> AbstractAsyncContextManager[LetterRuns]:
 
 
 def my_writer(report: Report) -> Writer:
-    """The model from your settings. Raises ``SettingsError``."""
+    """Raises ``SettingsError``."""
+    return ModelWriter(my_model(report))
+
+
+def my_model(report: Report) -> OpenAIChat:
+    """The model from your settings, for a letter or for a CV.
+
+    Raises ``SettingsError``.
+    """
     settings = load_settings()
-    chat = OpenAIChat(
+    return OpenAIChat(
         base_url=str(settings.base_url),
         models=settings.models,
         api_key=settings.api_key,
         report=report,
     )
-    return ModelWriter(chat)
 
 
 def _pick_signature(job: Job) -> Path | None:

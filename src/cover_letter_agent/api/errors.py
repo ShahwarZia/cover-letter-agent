@@ -7,6 +7,8 @@ terminal shows the traceback.
 import logging
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from job_match_agent.profile import ProfileError
 from job_match_mcp.find import JobBoardDownError, NoPlaceError
@@ -15,7 +17,9 @@ from pydantic import BaseModel
 
 from cover_letter_agent.export.pdf import ExportError
 from cover_letter_agent.inputs.job import JobBoardError, JobError, JobGoneError
+from cover_letter_agent.inputs.load import NoProfileError
 from cover_letter_agent.inputs.me import MeError
+from cover_letter_agent.llm.client import ServiceError
 from cover_letter_agent.llm.settings import SettingsError
 from cover_letter_agent.workflow.runs import (
     ContactDetailsError,
@@ -62,15 +66,72 @@ class NoPageError(Exception):
     """The letter has fewer pages, isn't written yet or is exported already."""
 
 
+class CvProblemError(Exception):
+    """The CV can't be read. The text says why, without a path or a text from the CV."""
+
+
+class NoNameError(Exception):
+    """Neither the request nor ``me.toml`` says what your name is."""
+
+    def __init__(self) -> None:
+        super().__init__("say your name, so that the app can hide it")
+
+
+class ReaderError(Exception):
+    """The model has read the CV, but its answer gives no profile.
+
+    Not a ``ProfileError``: that one says that your saved profile is damaged.
+    """
+
+
+class NotSavedError(Exception):
+    """The PC can't write the profile, for example because the disk is full.
+
+    Not a ``ProfileError`` either: nothing is wrong with the profile.
+    """
+
+
 def add_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(RequestValidationError)
+    async def wrong_value(_: Request, exc: RequestValidationError) -> JSONResponse:
+        # The same answer as FastAPI's own, but without the wrong value: that can be the
+        # whole text of your CV. The field and the reason are enough.
+        errors = [
+            {key: value for key, value in error.items() if key != "input"}
+            for error in exc.errors()
+        ]
+        return JSONResponse({"detail": jsonable_encoder(errors)}, 422)
+
+    # A letter never gets here: its writer turns a ServiceError into a WriterError.
+    @app.exception_handler(ServiceError)
+    @app.exception_handler(ReaderError)
+    async def no_new_profile(_: Request, exc: Exception) -> JSONResponse:
+        logger.warning("%s", exc)
+        return _answer(502, "the model gave no usable answer, the terminal says why")
+
+    # Only the terminal says which file it is and what is wrong in it. The next two
+    # errors name the field, but never its value.
     @app.exception_handler(ProfileError)
-    async def no_profile(_: Request, exc: ProfileError) -> JSONResponse:
-        # Only the terminal says which file it is and what is wrong in it. The error
-        # names the field, but never its value.
+    async def damaged_profile(_: Request, exc: ProfileError) -> JSONResponse:
+        # A new one from your CV is no way out: it is compared with this file first. So
+        # nothing replaces what you have written into it by hand.
+        logger.warning("%s", exc)
+        return _answer(409, "your saved profile is damaged, the terminal says why")
+
+    @app.exception_handler(NoProfileError)
+    async def no_profile(_: Request, exc: NoProfileError) -> JSONResponse:
         logger.warning("%s", exc)
         return _answer(
-            409, "there is no profile that can be used, save one with job-match-mcp"
+            409,
+            "there is no profile that can be used, make one from your CV or save one "
+            "with job-match-mcp",
         )
+
+    @app.exception_handler(NotSavedError)
+    async def not_saved(_: Request, exc: NotSavedError) -> JSONResponse:
+        # The text holds a path, so only the terminal gets it.
+        logger.warning("%s", exc)
+        return _answer(500, "the profile can't be saved, the terminal says why")
 
     @app.exception_handler(NoPlaceError)
     async def no_place(_: Request, exc: NoPlaceError) -> JSONResponse:
@@ -130,11 +191,13 @@ def add_error_handlers(app: FastAPI) -> None:
     async def no_page(_: Request, exc: NoPageError) -> JSONResponse:
         return _answer(404, "this letter has no such page")
 
-    # The page can show the texts of these as they are. They name a run, a version or a
-    # field like "phone", and never a value from your files.
+    # The page can show the texts of these as they are. They name a run, a version, a
+    # field like "phone" or a limit for a CV, and never a value from your files.
     @app.exception_handler(BeingWrittenError)
     @app.exception_handler(ContactDetailsError)
+    @app.exception_handler(CvProblemError)
     @app.exception_handler(NoDecisionError)
+    @app.exception_handler(NoNameError)
     @app.exception_handler(NothingToRetryError)
     @app.exception_handler(NotReviewedError)
     @app.exception_handler(OutdatedError)

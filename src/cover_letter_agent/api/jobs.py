@@ -5,6 +5,7 @@ your profile, in the same way as for Claude. ``FoundJobs`` remembers the list.
 """
 
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
@@ -47,7 +48,7 @@ class HiddenJob(BaseModel):
     hidden: bool  # False brings it back
 
 
-# create_app() puts these three into app.state.
+# create_app() puts these four into app.state.
 def _board(request: Request) -> JobBoard:
     board: JobBoard = request.app.state.board
     return board
@@ -56,6 +57,11 @@ def _board(request: Request) -> JobBoard:
 def _sources(request: Request) -> Sources:
     sources: Sources = request.app.state.sources
     return sources
+
+
+def _profile_file(request: Request) -> Path:
+    profile_file: Path = request.app.state.profile_file
+    return profile_file
 
 
 def _found_jobs(request: Request) -> FoundJobs:
@@ -67,11 +73,12 @@ def _found_jobs(request: Request) -> FoundJobs:
 # Depends() first and passes in what it returns.
 Board = Annotated[JobBoard, Depends(_board)]
 MySources = Annotated[Sources, Depends(_sources)]
+MyProfileFile = Annotated[Path, Depends(_profile_file)]
 MyFoundJobs = Annotated[FoundJobs, Depends(_found_jobs)]
 
 
-def _profile(sources: MySources) -> Profile:
-    return load_saved_profile(sources.profile_file)
+def _profile(profile_file: MyProfileFile) -> Profile:
+    return load_saved_profile(profile_file)
 
 
 MyProfile = Annotated[Profile, Depends(_profile)]

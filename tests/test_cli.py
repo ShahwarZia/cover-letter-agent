@@ -20,7 +20,7 @@ from jobsuche_client import JobDetails, JobsucheError
 from pdfs import JPG, PNG, count_pictures, pdf_text, squeezed
 
 from cover_letter_agent.cli import main
-from cover_letter_agent.demo.files import PROFILE_FILE
+from cover_letter_agent.demo.files import ME_FILE
 from cover_letter_agent.inputs.load import SAMPLES, load_sample
 from cover_letter_agent.llm.client import OpenAIChat
 from cover_letter_agent.paths import (
@@ -492,7 +492,11 @@ def test_a_wrong_ref_gives_1_and_saves_no_run(capsys: Capsys) -> None:
 @pytest.mark.parametrize(
     ("file", "problem"),
     [
-        (profile_file, "no profile yet, save one with job-match-mcp first"),
+        (
+            profile_file,
+            "no profile yet, make one from your CV or save one with job-match-mcp "
+            "first",
+        ),
         (me_file, "No such file or directory"),
     ],
 )
@@ -786,15 +790,15 @@ def test_serve_listens_only_on_this_pc(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_only_serve_demo_takes_the_files_of_the_demo(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    profiles: list[Path] = []
+    files: list[Path] = []
 
     def run(app: FastAPI, **_: object) -> None:
-        profiles.append(app.state.sources.profile_file)
+        files.append(app.state.sources.me_file)
 
     monkeypatch.setattr("uvicorn.run", run)
     assert main(["serve"]) == 0
     assert main(["serve", "--demo"]) == 0
-    assert profiles == [profile_file(), PROFILE_FILE]
+    assert files == [me_file(), ME_FILE]
 
 
 def test_serve_demo_without_letters_for_a_job_gives_1(

@@ -31,7 +31,8 @@ def test_without_my_files_everything_is_missing(
         "model": "missing",
     }
     assert caplog.messages == [
-        f"{profile_file()}: no profile yet, save one with job-match-mcp first",
+        f"{profile_file()}: no profile yet, make one from your CV or save one with "
+        "job-match-mcp first",
         f"{me_file()}: No such file or directory",
         "LLM_BASE_URL: Field required; LLM_MODEL: Field required; LLM_API_KEY: Field "
         f"required. Copy .env.example to {tmp_path / '.env'} and fill it in",

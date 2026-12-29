@@ -15,6 +15,10 @@ SAMPLES = Path(__file__).parent / "samples"
 SAMPLE_REF = "10000-0000000000-S"
 
 
+class NoProfileError(ProfileError):
+    """You have no saved profile yet. Any other ``ProfileError``: it is damaged."""
+
+
 class Inputs(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -59,9 +63,12 @@ def refresh_inputs(inputs: Inputs, profile_file: Path, me_file: Path) -> Inputs:
 
 
 def load_saved_profile(file: Path) -> Profile:
-    """The profile that job-match-mcp has saved. Raises ``ProfileError``."""
-    # Without this check, load_profile would name a command of job-match-agent,
-    # but this profile comes from job-match-mcp.
+    """The profile from your CV or from job-match-mcp. Raises ``ProfileError``."""
+    # Without this check, load_profile would name a command of job-match-agent, which
+    # saves its profile elsewhere.
     if not file.exists():
-        raise ProfileError(f"{file}: no profile yet, save one with job-match-mcp first")
+        raise NoProfileError(
+            f"{file}: no profile yet, make one from your CV or save one with "
+            "job-match-mcp first"
+        )
     return load_profile(file)

@@ -77,7 +77,8 @@ async def test_a_missing_profile_costs_no_request(
     with pytest.raises(ProfileError) as caught:
         await load_inputs(REF, source, profile_file, me_file)
     assert str(caught.value) == (
-        f"{profile_file}: no profile yet, save one with job-match-mcp first"
+        f"{profile_file}: no profile yet, make one from your CV or save one with "
+        "job-match-mcp first"
     )
     assert source.requests == []
 

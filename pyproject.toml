@@ -1,9 +1,9 @@
 [project]
 name = "cover-letter-agent"
-version = "0.2.0"
+version = "0.3.0"
 description = "Drafts cover letters for BA Jobsuche ads from your own facts and exports nothing without your approval"
 readme = "README.md"
-license = "MIT"
+license = "LicenseRef-All-Rights-Reserved"
 authors = [
     { name = "Shahwar Zia", email = "66971502+ShahwarZia@users.noreply.github.com" }
 ]
@@ -20,6 +20,7 @@ dependencies = [
     "langsmith>=0.18,<1",
     "pydantic>=2.12,<3",
     "pydantic-settings>=2.16,<3",
+    "python-multipart>=0.0.37,<1",
     "typst>=0.15,<0.16",
     "uvicorn>=0.58,<1",
 ]
