@@ -67,35 +67,8 @@ class LetterSteps:
         return written | {"fixes": 0, "known": known, "asked": asked}
 
     async def check(self, state: LetterState) -> LetterState:
-        """The same for the text of the writer and for yours.
-
-        A run saved by older code has no heading, and gets it here: this step runs
-        before each review, so a run without a heading has never shown it to you.
-
-        Counting the pages needs your contact details. The writer never gets them, only
-        the number of pages.
-        """
-        inputs = Inputs.model_validate(state["inputs"])
-        heading: LetterState = {} if "subject" in state else new_heading(inputs.job)
-        letter = _whole_letter(state | heading, inputs.me.contact)
-        written = _written(state)
-        known = [Paragraph.model_validate(part) for part in state.get("known", [])]
-        _, texts = split_letter(state["text"])
-        paragraphs, claims, typed = check_paragraphs(
-            texts, [*written, *known], inputs, date.today(), state.get("typed")
-        )
-        # Two claims can have the same sentence, for "1.000" and for "1000".
-        sentences = dict.fromkeys(map(str, claims))
-        return heading | {
-            # Saved here for a run of older code, before "paragraphs" changes.
-            "written": _dumped(written),
-            "typed": typed,
-            "left_out": _left_out(state, paragraphs),
-            "paragraphs": _dumped(paragraphs),
-            "problems": [*find_problems(letter), *sentences],
-            "claims": [claim.model_dump(mode="json") for claim in claims],
-            "gaps": real_gaps(state.get("gaps", []), inputs, date.today()),
-        }
+        """The same for the text of the writer and for yours."""
+        return check_letter(state)
 
     async def fix(self, state: LetterState) -> LetterState:
         """Lets the writer correct what the check found.
@@ -125,11 +98,12 @@ class LetterSteps:
         with a side effect may stand above ``interrupt()``.
         """
         answer: Answer = interrupt(state["text"], response_schema=Answer)
+        old_inputs = Inputs.model_validate(state["inputs"])
         update: LetterState = {
             "action": answer.action,
             "decided": state["version"],
             "inputs": answer.inputs.model_dump(mode="json"),
-            "changed": _changed(Inputs.model_validate(state["inputs"]), answer.inputs),
+            "changed": changed_files(old_inputs, answer.inputs),
         }
         if answer.action == "edit":
             update["version"] = state["version"] + 1
@@ -221,7 +195,39 @@ class LetterSteps:
         }
 
 
-def _changed(old: Inputs, new: Inputs) -> list[str]:
+def check_letter(state: LetterState) -> LetterState:
+    """Changes and saves nothing. So an approval can ask what the check would find.
+
+    A run saved by older code has no heading, and gets it here: the check runs before
+    each review, so a run without a heading has never shown it to you.
+
+    Counting the pages needs your contact details. The writer never gets them, only the
+    number of pages.
+    """
+    inputs = Inputs.model_validate(state["inputs"])
+    heading: LetterState = {} if "subject" in state else new_heading(inputs.job)
+    letter = _whole_letter(state | heading, inputs.me.contact)
+    written = _written(state)
+    known = [Paragraph.model_validate(part) for part in state.get("known", [])]
+    _, texts = split_letter(state["text"])
+    paragraphs, claims, typed = check_paragraphs(
+        texts, [*written, *known], inputs, date.today(), state.get("typed")
+    )
+    # Two claims can have the same sentence, for "1.000" and for "1000".
+    sentences = dict.fromkeys(map(str, claims))
+    return heading | {
+        # Saved here for a run of older code, before "paragraphs" changes.
+        "written": _dumped(written),
+        "typed": typed,
+        "left_out": _left_out(state, paragraphs),
+        "paragraphs": _dumped(paragraphs),
+        "problems": [*find_problems(letter), *sentences],
+        "claims": [claim.model_dump(mode="json") for claim in claims],
+        "gaps": real_gaps(state.get("gaps", []), inputs, date.today()),
+    }
+
+
+def changed_files(old: Inputs, new: Inputs) -> list[str]:
     """Compares the values, so a new comment in ``me.toml`` is no change."""
     changed = []
     if new.profile != old.profile:

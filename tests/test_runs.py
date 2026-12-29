@@ -746,11 +746,18 @@ async def test_a_run_saved_by_older_code_still_works(db: Path, letters: Path) ->
     assert exported.status == "exported"
 
 
+def _my_new_phone(inputs: Inputs) -> Inputs:
+    """All as it was, only with a new phone number."""
+    contact = inputs.me.contact.model_copy(update={"phone": "030 23125999"})
+    return inputs.model_copy(
+        update={"me": inputs.me.model_copy(update={"contact": contact})}
+    )
+
+
 def _my_new_files(inputs: Inputs) -> Inputs:
     """The job ad as it was, a new language, a new fact and a new phone number."""
-    contact = inputs.me.contact.model_copy(update={"phone": "030 23125999"})
     me = Me(
-        contact=contact,
+        contact=_my_new_phone(inputs).me.contact,
         facts={"F1": "Ich lerne Rust."},
         places={"F1": Place(kind="own_project")},
     )
@@ -861,13 +868,116 @@ async def test_an_export_uses_my_new_contact_details(
 ) -> None:
     async with _open_runs(db, letters, FakeWriter()) as runs:
         letter = await runs.start(SAMPLE)
-    async with _open_runs(db, letters, BrokenWriter(), _my_new_files) as runs:
+    async with _open_runs(db, letters, BrokenWriter(), _my_new_phone) as runs:
         if edit_first:
             edit = Decision(action="edit", text="Mein Text")
             letter = await runs.decide(letter.run_id, edit)
-            assert letter.changed == ("profile", "me")
+            assert letter.changed == ("me",)
         exported = await runs.decide(letter.run_id, APPROVE)
-    _assert_exported(exported, letter, _my_new_files(SAMPLE).me.contact)
+    _assert_exported(exported, letter, _my_new_phone(SAMPLE).me.contact)
+
+
+def _with_facts(**facts: str) -> Refresh:
+    """My files with these facts, new ones or in place of the old ones.
+
+    All of them are from the employer of F1.
+    """
+
+    def refresh(inputs: Inputs) -> Inputs:
+        me = inputs.me
+        places = me.places | dict.fromkeys(facts, me.places["F1"])
+        new = me.model_copy(update={"facts": me.facts | facts, "places": places})
+        return inputs.model_copy(update={"me": new})
+
+    return refresh
+
+
+# DRAFT says "Seit 2022", and F1 doesn't say it any more.
+CORRECTED = _with_facts(F1=SAMPLE.me.facts["F1"].replace("2022", "2023"))
+NEW_PROBLEM = "paragraph 1: the number 2022 is not in any fact of Muster Web"
+
+
+async def test_an_approval_after_i_have_corrected_a_fact_first_shows_the_problem(
+    db: Path, letters: Path
+) -> None:
+    async with _open_runs(db, letters, AnsweringWriter(DRAFT)) as runs:
+        letter = await runs.start(SAMPLE)
+    # The broken writer shows that no model corrects a letter that I have approved.
+    async with _open_runs(db, letters, BrokenWriter(), CORRECTED) as runs:
+        with pytest.raises(NotReviewedError) as caught:
+            await runs.decide(letter.run_id, APPROVE, etag=letter.etag)
+        assert str(caught.value) == (
+            "version 1 was not exported, because your facts have changed, and the "
+            "check found a new problem. Read it, then approve it again"
+        )
+        stopped = caught.value.letter
+        assert stopped == await runs.get(letter.run_id)
+        assert stopped == replace(
+            letter,
+            problems=(NEW_PROBLEM,),
+            claims=stopped.claims,
+            changed=("me",),
+        )
+        assert (stopped.etag, not letters.exists()) == (letter.etag, True)
+
+        exported = await runs.decide(letter.run_id, APPROVE, etag=letter.etag)
+    _assert_exported(exported, letter)
+    assert exported.changed == ()  # the first approval has said it
+
+
+@pytest.mark.parametrize(
+    ("draft", "problems"), [(DRAFT, ()), (FALSE_DRAFT, (PROBLEM,))]
+)
+async def test_an_added_fact_and_a_problem_that_i_know_stop_no_approval(
+    draft: Draft, problems: tuple[str, ...], db: Path, letters: Path
+) -> None:
+    writer = AnsweringWriter(draft, draft)  # the correction has the same problem
+    async with _open_runs(db, letters, writer) as runs:
+        letter = await runs.start(SAMPLE)
+        assert letter.problems == problems
+    refresh = _with_facts(F6="Ich habe Rust benutzt.")
+    async with _open_runs(db, letters, BrokenWriter(), refresh) as runs:
+        exported = await runs.decide(letter.run_id, APPROVE)
+    _assert_exported(exported, letter)
+    assert exported.changed == ("me",)
+
+
+async def test_an_approval_after_a_failed_export_checks_my_new_facts_too(
+    db: Path, letters: Path
+) -> None:
+    async with _open_runs(db, letters, AnsweringWriter(DRAFT)) as runs:
+        letter = await runs.start(SAMPLE)
+        letters.write_text("a file where the folder should be")
+        with pytest.raises(StepError):
+            await runs.decide(letter.run_id, APPROVE)
+    letters.unlink()
+    async with _open_runs(db, letters, BrokenWriter(), CORRECTED) as runs:
+        with pytest.raises(NotReviewedError) as caught:
+            await runs.decide(letter.run_id, APPROVE)
+        assert caught.value.letter.status == "waiting"
+        assert caught.value.letter.problems == (NEW_PROBLEM,)
+        exported = await runs.decide(letter.run_id, APPROVE)
+    _assert_exported(exported, letter)
+
+
+async def test_a_new_problem_is_saved_also_if_the_way_back_to_the_review_stops(
+    db: Path, letters: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run has my new facts by then, so the next approval wouldn't find it."""
+
+    def broken(state: LetterState) -> LetterState:
+        raise RuntimeError("the check broke")
+
+    async with _open_runs(db, letters, AnsweringWriter(DRAFT)) as runs:
+        letter = await runs.start(SAMPLE)
+    async with _open_runs(db, letters, BrokenWriter(), CORRECTED) as runs:
+        # Only the step fails. The approval itself has its own import.
+        monkeypatch.setattr("cover_letter_agent.workflow.steps.check_letter", broken)
+        with pytest.raises(RuntimeError):
+            await runs.decide(letter.run_id, APPROVE)
+        failed = await runs.get(letter.run_id)
+    assert (failed.failed_step, failed.problems) == ("check", (NEW_PROBLEM,))
+    assert failed.changed == ("me",)
 
 
 async def test_the_pictures_show_the_same_letter_that_an_approval_exports(
@@ -880,7 +990,7 @@ async def test_the_pictures_show_the_same_letter_that_an_approval_exports(
         return b"%PDF"
 
     monkeypatch.setattr("cover_letter_agent.workflow.steps.letter_pdf", export)
-    async with _open_runs(db, letters, FakeWriter(), _my_new_files) as runs:
+    async with _open_runs(db, letters, FakeWriter(), _my_new_phone) as runs:
         letter = await runs.start(SAMPLE)
         pictures = await runs.pages(letter, fresh=True)
         assert pictures != await runs.pages(letter, fresh=False)  # my old phone number
@@ -1192,10 +1302,10 @@ async def test_after_a_failed_or_stopped_send_back_the_last_letter_can_be_approv
     sent_back: Letter, db: Path, letters: Path
 ) -> None:
     # The broken writer shows that this asks for no draft.
-    async with _open_runs(db, letters, BrokenWriter(), _my_new_files) as runs:
+    async with _open_runs(db, letters, BrokenWriter(), _my_new_phone) as runs:
         exported = await runs.decide(sent_back.run_id, APPROVE)
     assert (exported.status, exported.version) == ("exported", 1)
-    _assert_exported(exported, sent_back, _my_new_files(SAMPLE).me.contact)
+    _assert_exported(exported, sent_back, _my_new_phone(SAMPLE).me.contact)
 
 
 async def test_an_approval_after_a_failed_send_back_never_corrects_the_letter(

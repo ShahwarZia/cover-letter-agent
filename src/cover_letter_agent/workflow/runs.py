@@ -34,7 +34,12 @@ from cover_letter_agent.workflow.state import (
     new_heading,
     new_state,
 )
-from cover_letter_agent.workflow.steps import MAX_FIXES, LetterSteps
+from cover_letter_agent.workflow.steps import (
+    MAX_FIXES,
+    LetterSteps,
+    changed_files,
+    check_letter,
+)
 from cover_letter_agent.writer.prompt import all_facts
 from cover_letter_agent.writer.types import Paragraph, PickWriter, WriterError
 
@@ -156,15 +161,18 @@ class NotReviewedError(Exception):
     """The export would hold something that no review has shown you.
 
     For example letter 2, if you sent letter 1 back and pressed Ctrl+C before you saw
-    letter 2. Or the heading, if older code saved the run: it had none.
+    letter 2. Or the heading, if older code saved the run: it had none. Or a problem
+    that is there only since you have changed your facts.
 
     ``letter`` waits for its review now, so the next approval exports it.
     """
 
-    def __init__(self, letter: Letter) -> None:
+    def __init__(
+        self, letter: Letter, reason: str = "you haven't reviewed all of it yet"
+    ) -> None:
         super().__init__(
-            f"version {letter.version} was not exported, because you haven't reviewed "
-            "all of it yet. Read it, then approve it again"
+            f"version {letter.version} was not exported, because {reason}. Read it, "
+            "then approve it again"
         )
         self.letter = letter
 
@@ -384,9 +392,11 @@ class LetterRuns:
 
         A failed or stopped run goes back to the review first, with its last letter,
         and so does a run without a heading. An approval ends there with
-        ``NotReviewedError`` if this letter or its heading is new.
+        ``NotReviewedError`` if this letter or its heading is new. So does an approval
+        after you have changed your facts, if the letter has a new problem now.
         """
         letter = await self.get(run_id)
+        shown = letter.claims
         if not letter.takes_decision:
             raise NoDecisionError(letter)
         if etag is not None and etag != letter.etag:
@@ -411,8 +421,36 @@ class LetterRuns:
             # and then nothing has shown you the problems of this letter.
             if decision.action == "approve" and (unseen_letter or unseen_heading):
                 raise NotReviewedError(letter)
+        # Not only for a waiting run: you can also correct a fact after a failed export.
+        if decision.action == "approve" and _other_facts(saved, inputs):
+            await self._stop_at_a_new_problem(run_id, inputs, shown)
         resume: Command[str] = Command(resume=answer.model_dump(mode="json"))
         return await self._run(run_id, resume, write=write)
+
+    async def _stop_at_a_new_problem(
+        self, run_id: str, inputs: Inputs, shown: Sequence[Claim]
+    ) -> None:
+        """Your facts have changed, and the letter can still say what they said before.
+
+        ``shown`` are the problems that you have seen. Raises ``NotReviewedError`` if
+        the check finds another one with the new ``inputs``. Otherwise it saves nothing,
+        so the review still sees which files have changed.
+        """
+        state = cast(LetterState, (await self._last_save(run_id)).values)
+        saved = Inputs.model_validate(state["inputs"])
+        new_inputs: LetterState = {
+            "inputs": inputs.model_dump(mode="json"),
+            "changed": changed_files(saved, inputs),
+        }
+        state = state | new_inputs
+        # Into the state too, although the check runs again: if that is stopped, the
+        # letter still has its new problems.
+        state = state | check_letter(state)
+        if not set(shown).issuperset(map(Claim.model_validate, state["claims"])):
+            raise NotReviewedError(
+                await self._back_to_review(run_id, state),
+                "your facts have changed, and the check found a new problem",
+            )
 
     async def retry(self, run_id: str) -> Letter:
         """Goes on at the step that failed or was stopped. Earlier steps don't rerun.
@@ -505,7 +543,8 @@ class LetterRuns:
     async def _back_to_review(self, run_id: str, state: LetterState) -> Letter:
         """Lets a run wait at its review again, with the last letter.
 
-        For a failed or stopped run, and for one that has no heading yet.
+        For a failed or stopped run, for one that has no heading yet, and for one with
+        a new problem because your facts have changed.
 
         ``as_node="draft"`` tells LangGraph to go on as if the draft had just
         finished. Not "check": if that step failed, it would be skipped, and the
@@ -581,6 +620,11 @@ async def _until_all_is_saved(call: object) -> None:
     ]
     if saves:
         await asyncio.wait(saves)
+
+
+def _other_facts(old: Inputs, new: Inputs) -> bool:
+    """Not your contact details: they aren't in the text."""
+    return (old.me.facts, old.me.places) != (new.me.facts, new.me.places)
 
 
 def _lacks_heading(state: LetterState) -> bool:

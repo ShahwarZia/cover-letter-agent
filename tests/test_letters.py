@@ -44,6 +44,11 @@ MARK = {
     "reason": "the number 2018 is not in any fact of Muster Web",
     "typed": False,
 }
+# Why an approval is refused after I have changed my facts.
+NEW_PROBLEM = (
+    "version 1 was not exported, because your facts have changed, and the check found "
+    "a new problem. Read it, then approve it again"
+)
 
 
 def _part(text: str, *facts: str) -> dict[str, object]:
@@ -527,21 +532,26 @@ async def test_a_letter_whose_fact_i_correct(
     # The run has its own copy until I decide something.
     assert (await api.get(f"/letters/{run_id}")).json() == before
 
-    edited = (await _decide(api, run_id, 1, "edit", subject=["Neu"])).json()
-    assert edited["state"] == {"kind": "review"}
-    assert edited["changed"] == ["me"]
-    assert edited["facts"]["F1"] == new
+    refused = await _decide(api, run_id, 1, "approve")
+    assert (refused.status_code, refused.json()) == (409, {"detail": NEW_PROBLEM})
+    marked = (await api.get(f"/letters/{run_id}")).json()
     mark = MARK | {
         "words": "2022",
         "reason": "the number 2022 is not in any fact of Muster Web",
     }
-    assert [part["problems"] for part in edited["paragraphs"]] == [[], [mark], [], []]
+    before["paragraphs"][1]["problems"] = [mark]
+    # Also the etag is the old one, because the text is.
+    assert marked == before | {
+        "changed": ["me"],
+        "changed_at": marked["changed_at"],
+        "facts": before["facts"] | {"F1": new},
+    }
 
-    exported = await _decide(api, run_id, 2, "approve")
+    exported = await _decide(api, run_id, 1, "approve", etag=before["etag"])
     assert exported.json()["state"] == {"kind": "exported"}
 
 
-async def test_a_letter_whose_fact_i_delete(
+async def test_an_edit_of_a_letter_whose_fact_i_delete(
     api: httpx.AsyncClient, writer: WaitingWriter
 ) -> None:
     run_id = await _ready(api, writer)
@@ -595,6 +605,12 @@ async def test_a_letter_after_i_have_deleted_all_my_facts(
 
     new = {"text": "Ich lerne gern.", "place": {"kind": "about_me"}}
     assert (await api.post("/facts", json=new)).json()["id"] == "F6"
+    # The letter names F1, and that one is gone.
+    refused = await _decide(api, run_id, 1, "approve")
+    assert (refused.status_code, refused.json()) == (409, {"detail": NEW_PROBLEM})
+    marked = (await api.get(f"/letters/{run_id}")).json()
+    reasons = [mark["reason"] for mark in marked["paragraphs"][1]["problems"]]
+    assert "there is no fact F1" in reasons
     exported = await _decide(api, run_id, 1, "approve")
     assert exported.json()["state"] == {"kind": "exported"}
     assert exported.json()["text"] == before["text"]

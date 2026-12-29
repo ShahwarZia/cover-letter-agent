@@ -14,7 +14,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `draft REF` takes a real ad from the BA, my profile and my `me.toml`, and asks the model in `.env`. `draft --sample` takes the fictional samples and a fake writer: no model, no network, none of my files.
 - `list` shows every run that is not exported, with its status: `waiting`, `failed` (a step ended with an error) or `unfinished` (it was stopped with Ctrl+C or killed, it still runs in another window, or it waits in the queue of the API).
 - `approve`, `edit` and `send-back` load my profile and my `me.toml` again. Only the job ad stays as saved. They take every run that has a letter and is not exported.
-- `approve` doesn't export the letter of a failed or stopped run if I haven't reviewed it. It only shows it, and the next `approve` exports it. The same goes for a run saved by older code, because I have never seen its heading. A `retry` of its failed export also only shows the letter.
+- `approve` doesn't export the letter of a failed or stopped run if I haven't reviewed it. It only shows it, and the next `approve` exports it. The same goes for a run saved by older code, because I have never seen its heading. A `retry` of its failed export also only shows the letter. And if I have changed my facts, `approve` only shows a letter that has a new problem now.
 - `retry` goes on at the step that failed or was stopped, with the files as the last decision loaded them. Only my signature is read again, because no run saves it. `discard` deletes a run for good. An exported file stays.
 - `serve` starts the API on port 8000 and runs until I press Ctrl+C. I can try it in the browser, on `http://127.0.0.1:8000/docs`. See "The API" and "The letters in the API". `serve --demo` does the same with a fictional person and recorded letters, see "The demo".
 - Before you try `cover-letter`, set `XDG_DATA_HOME` to a temporary folder. By default it uses `~/.local/share/cover-letter-agent`, which holds my real letters, my `me.toml`, my signature, my career and my interview, and `~/.local/share/job-match-mcp`, which holds my real profile. Set it in every shell call: Claude Code's shell forgets exported variables between two calls.
@@ -203,8 +203,20 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - The routes that write facts, and also the approval of the interview, have no `await` and are `async def`. So the server runs them one after the other, and none loses the change of another one. With an `await` between reading and writing, or as a plain `def`, which runs in a thread, they would need a lock.
 - A letter that isn't exported keeps its own copy of my facts until my next decision:
   - After an `edit` or a `send-back`, the check compares it with the new facts. If a fact is gone, its paragraph gets the problem "there is no fact F15". The paragraph still names the ID, but `facts` doesn't have it any more.
-  - An `approve` loads the new facts too, but it checks nothing again. So a letter that says "drei Jahre" is exported without a hint, although I have corrected the fact to "vier Jahre". A later PR should check it again first.
+  - An `approve` checks it with the new facts first, see "An approval after I have changed my facts".
   - Without any fact it takes no decision (409) and shows no picture. The text still opens. As soon as I add a fact, all of it works again.
+
+### An approval after I have changed my facts
+- A letter says "drei Jahre", and I correct the fact to "vier Jahre". So if my facts are other ones than those in the run, `LetterRuns.decide()` checks the letter before it exports it (`_stop_at_a_new_problem`):
+  - Only a problem that the review hasn't shown yet stops the approval, with `NotReviewedError`. The letter waits with its new marks, and the next approval exports it.
+  - Without a new problem it is exported at once, for example if I have only added a fact. New contact details alone never stop it, because they aren't in the text.
+- `check_letter` in `steps.py` saves nothing. So `decide()` can call it before the run goes on, and only a stop is saved. If the new facts were saved before each approval, the step `review` would find no difference, and `changed` would be empty.
+- `changed` belongs to the first approval if it is stopped. After the second one it is empty, because nothing has changed since then.
+- The `etag` stays the same after a stop, because the text does. So the web app can't see from it that there are new marks. After each 409 of a decision it has to load the letter again. An old tab with the same text can also approve it, without having shown the marks.
+- Two cases still export the old sentence without a hint:
+  - I correct a fact, send the letter back, and no model answers. Then the run has the new facts already, so an approval of the last letter finds no difference.
+  - An export fails, I correct a fact, and then I take `retry` and not `approve`. A retry never loads my files again.
+- A change in my profile alone doesn't start this check, although the check also looks at my skills.
 
 ## The saved jobs
 - `FoundJobs` in `found_jobs.py` remembers the jobs in two JSON files next to `runs.db`. They are small and always read and written as a whole, so they are no tables:
@@ -243,7 +255,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
   - Nothing slow may happen under this lock. So `POST /letters` loads the ad before it, and then looks again whether the job has a letter now.
   - The queue writes without the lock. So ask the queue first and read the run after that. The other way round, a letter that gets ready in between looks `stopped`.
 - A decision names the `etag` of the letter that I have seen, a fingerprint of the company, the subject and the text (`Letter.etag`). If the letter is another one by now, `LetterRuns.decide()` raises `OutdatedError` (409). So a click in an old tab never exports a letter that I don't know. The version number can't do that, because two windows can save the same one. It is only there to show it.
-- An approval can still raise `NotReviewedError` (409), for example if the server has stopped between `draft` and `check`: the page has shown me this letter, but not its problems. Then the letter goes to `review`, and the next approval exports it.
+- An approval can still raise `NotReviewedError` (409), for example if the server has stopped between `draft` and `check`: the page has shown me this letter, but not its problems. Or if it has a new problem because I have changed my facts. Then the letter goes to `review`, and the next approval exports it.
 - While a letter is `queued` or `writing`, it takes no decision and no retry (409). `DELETE` stops the writing first. Otherwise the next save would bring the run back.
 - If the export fails, the answer is a 200 and the state is `failed`, because my approval is saved. A retry exports the letter.
 - The pictures (SVG) have the same layout as the PDF. Before the export there is no PDF, because the browser shows it with a download button, and then I could send a letter that I haven't approved:
@@ -319,7 +331,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - LangGraph saves in tasks of its own, and `ainvoke` waits for them at its end. If it is cancelled there, they go on alone, and a late save would bring a deleted run back. So `LetterRuns._run()` waits for them too (`_until_all_is_saved`). It finds them by a `ContextVar`, a value that each task inherits from the one that starts it (in Node: `AsyncLocalStorage`).
 - `(await graph.aget_state(config)).tasks` holds the error of a failed step as text. Use it only to see that a step failed. Never show the text: after a bug it can quote values from `me.toml`.
 - A step announces an expected failure with `WriterError` or `ExportError`. `LetterRuns` turns these two into a `StepError`. Any other exception is a bug and keeps its traceback, so don't catch `OSError` in the CLI: a `TimeoutError` from a writer is one too.
-- `LetterRuns._back_to_review()` puts a failed or stopped run back at its review, and also an old run without a heading: `aupdate_state(...)`, then `ainvoke(None, config)`. The update has four traps:
+- `LetterRuns._back_to_review()` puts a failed or stopped run back at its review, and also an old run without a heading and a letter with a new problem after I have changed my facts: `aupdate_state(...)`, then `ainvoke(None, config)`. The update has four traps:
   - `as_node="draft"`, not `"check"`: that skips `check`, and if `check` itself failed, the letter would reach the review without a check.
   - `fixes` must be `MAX_FIXES`. Otherwise `check` can lead to `fix`, and my decision meets a new letter that I have never seen.
   - It must hold the whole state from `aget_state()`. LangGraph saves what a step returns a moment before it saves the whole run. If a run is stopped in between, `show` prints the new letter, but `aupdate_state` drops it and takes the old one.
@@ -383,7 +395,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `export/letter.typ`, `export/fonts/` and `export/blank.svg`: the layout, our font with its license, and an empty picture. In the layout every picture has the same height, so the empty one keeps the space for a signature when the check counts the pages, and in the pictures for the web app.
 - `workflow/state.py`: `LetterState` (what a run saves, with its own copy of the inputs), `Decision` (what I decide in a review) and `Answer` (a `Decision` plus the inputs as they are now)
 - `workflow/checks.py`: `find_problems(letter)`, the check of the whole letter: its pages
-- `workflow/steps.py`: `LetterSteps` with the five steps, and `after_check` and `after_review`, which pick the next step
+- `workflow/steps.py`: `LetterSteps` with the five steps, `check_letter`, the check without a save, `changed_files`, and `after_check` and `after_review`, which pick the next step
 - `workflow/graph.py`: `build_graph`, only the order of the steps
 - `workflow/runs.py`: `open_runs` and `LetterRuns` (`create`, `start`, `get`, `facts`, `pages`, `decide`, `retry`, `discard`, `all`, `pending`), the only way to the saved runs. It doesn't know which model writes, where my signature and my other files are, or where its events go: `open_runs` takes a function for each of the four.
 - `events.py`: what happens while a letter is written, as data and not as text. The terminal prints a line for each event, and the web app shows the last one.
