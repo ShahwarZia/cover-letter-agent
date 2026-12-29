@@ -62,6 +62,17 @@ class NoPageError(Exception):
     """The letter has fewer pages, isn't written yet or is exported already."""
 
 
+class CvProblemError(Exception):
+    """The CV can't be read. The text says why, without a path or a text from the CV."""
+
+
+class NoNameError(Exception):
+    """Neither the request nor ``me.toml`` says what your name is."""
+
+    def __init__(self) -> None:
+        super().__init__("say your name, so that the app can hide it")
+
+
 def add_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(ProfileError)
     async def no_profile(_: Request, exc: ProfileError) -> JSONResponse:
@@ -130,11 +141,13 @@ def add_error_handlers(app: FastAPI) -> None:
     async def no_page(_: Request, exc: NoPageError) -> JSONResponse:
         return _answer(404, "this letter has no such page")
 
-    # The page can show the texts of these as they are. They name a run, a version or a
-    # field like "phone", and never a value from your files.
+    # The page can show the texts of these as they are. They name a run, a version, a
+    # field like "phone" or a limit for a CV, and never a value from your files.
     @app.exception_handler(BeingWrittenError)
     @app.exception_handler(ContactDetailsError)
+    @app.exception_handler(CvProblemError)
     @app.exception_handler(NoDecisionError)
+    @app.exception_handler(NoNameError)
     @app.exception_handler(NothingToRetryError)
     @app.exception_handler(NotReviewedError)
     @app.exception_handler(OutdatedError)

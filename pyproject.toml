@@ -20,6 +20,7 @@ dependencies = [
     "langsmith>=0.18,<1",
     "pydantic>=2.12,<3",
     "pydantic-settings>=2.16,<3",
+    "python-multipart>=0.0.37,<1",
     "typst>=0.15,<0.16",
     "uvicorn>=0.58,<1",
 ]
