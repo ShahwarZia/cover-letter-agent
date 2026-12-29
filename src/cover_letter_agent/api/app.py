@@ -9,6 +9,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from cover_letter_agent.api import (
     career,
     contact,
+    facts,
     interview,
     jobs,
     letters,
@@ -63,6 +64,7 @@ def create_app(sources: Sources) -> FastAPI:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=HOSTS)
     app.include_router(setup.router)
     app.include_router(contact.router)
+    app.include_router(facts.router)
     app.include_router(profile.router)
     app.include_router(career.router)
     app.include_router(interview.router)

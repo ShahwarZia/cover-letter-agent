@@ -3,20 +3,13 @@
 No chat: each message would cost a request, and a free key allows only a few a day.
 """
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import (
-    AfterValidator,
-    BaseModel,
-    ConfigDict,
-    Field,
-    StringConstraints,
-)
-from pydantic_core import PydanticCustomError
+from pydantic import BaseModel, Field, StringConstraints
 
 from cover_letter_agent.api.errors import (
     BusyError,
@@ -24,15 +17,9 @@ from cover_letter_agent.api.errors import (
     NoCareerError,
     Problem,
 )
+from cover_letter_agent.api.facts import NewFact, refuse_my_contact_details
 from cover_letter_agent.api.jobs import MyFiles, MyProfile, MySources
-from cover_letter_agent.inputs.me import (
-    MAX_FACTS,
-    Fact,
-    NoContactError,
-    Place,
-    load_contact,
-    load_facts,
-)
+from cover_letter_agent.inputs.me import MAX_FACTS, load_facts
 from cover_letter_agent.inputs.save import add_new_facts
 from cover_letter_agent.interview.answers import (
     TopicDoneError,
@@ -50,8 +37,6 @@ from cover_letter_agent.interview.topics import (
     load_interview,
     save_interview,
 )
-from cover_letter_agent.paths import Files
-from cover_letter_agent.workflow.runs import refuse_contact_details
 
 MAX_ANSWER = 2000  # characters
 
@@ -85,26 +70,6 @@ class Answers(BaseModel):
     answers: list[
         Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_ANSWER)]
     ]
-
-
-def _in_one_line(text: str) -> str:
-    """The model gets one line for each fact."""
-    return " ".join(text.split())
-
-
-def _real_place(place: Place) -> Place:
-    if (place.kind == "work") != bool(place.employer):
-        raise PydanticCustomError("place", "a job needs an employer, the rest has none")
-    return place
-
-
-class NewFact(BaseModel):
-    """A sentence as you want it, and where it belongs."""
-
-    model_config = ConfigDict(str_strip_whitespace=True)
-
-    text: Annotated[Fact, AfterValidator(_in_one_line)]
-    place: Annotated[Place, AfterValidator(_real_place)]
 
 
 class Approval(BaseModel):
@@ -181,7 +146,7 @@ async def put_answers(topic_id: str, new: Answers, files: MyFiles) -> Topic:
     """
     interview = load_interview(files.interview)
     topic = with_answers(interview.topic(topic_id), new.answers)
-    _refuse_contact_details("your answer", new.answers, files)
+    refuse_my_contact_details("your answer", new.answers, files)
     save_interview(interview.replace(topic), files.interview)
     return topic
 
@@ -213,7 +178,7 @@ async def write_topic(
         raise NoAnswerError
     # Again, because your contact details can be other ones since you typed this.
     answers = [question.answer for question in before.questions]
-    _refuse_contact_details("your answer", answers, files)
+    refuse_my_contact_details("your answer", answers, files)
     context = Context(interview, profile, load_facts(files.me))
     with model_at_work.on(topic_id):
         reader = sources.pick_reader()
@@ -246,9 +211,8 @@ async def approve_topic(
         topic = interview.topic(topic_id)
         if topic.is_done:
             raise TopicDoneError
-        # Each letter sends your facts to a model.
         texts = [fact.text for fact in approval.facts]
-        _refuse_contact_details("your sentence", texts, files)
+        refuse_my_contact_details("your sentence", texts, files)
         # First the facts. If the second file can't be saved, your answers are still
         # there, and the next click finds the facts and doesn't write them again.
         facts = [(fact.place, fact.text) for fact in approval.facts]
@@ -271,12 +235,3 @@ async def skip_topic(topic_id: str, skip: Skip, files: MyFiles) -> Topic:
     topic = when_skipped(interview.topic(topic_id), skipped=skip.skipped)
     save_interview(interview.replace(topic), files.interview)
     return topic
-
-
-def _refuse_contact_details(where: str, texts: Sequence[str], files: Files) -> None:
-    try:
-        contact = load_contact(files.me)
-    except NoContactError:
-        return  # then nobody knows them
-    for text in texts:
-        refuse_contact_details(where, text, [contact])
