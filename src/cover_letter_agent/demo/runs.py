@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from cover_letter_agent.demo.files import SIGNATURE_FILE
+from cover_letter_agent.demo.files import PROFILE_FILE, SIGNATURE_FILE
 from cover_letter_agent.events import Report
 from cover_letter_agent.found_jobs import FoundJobs
 from cover_letter_agent.workflow.runs import LetterRuns, open_runs
@@ -25,7 +25,7 @@ async def open_demo_runs(
             Path(folder) / "letters",
             pick_writer,
             lambda job: SIGNATURE_FILE,  # hers, never yours
-            lambda inputs: inputs,  # the files of the demo never change
+            lambda inputs: inputs,  # a letter keeps the profile that it started with
             report,
         ) as runs:
             yield runs
@@ -38,3 +38,13 @@ async def open_demo_found_jobs() -> AsyncGenerator[FoundJobs]:
         yield FoundJobs(
             Path(folder) / "found-jobs.json", Path(folder) / "known-jobs.json"
         )
+
+
+@asynccontextmanager
+async def open_demo_profile_file() -> AsyncGenerator[Path]:
+    """A copy, so that you can save a profile in the demo too.
+
+    Her own file belongs to the program, and nothing may write into it.
+    """
+    with TemporaryDirectory(prefix=_PREFIX) as folder:
+        yield PROFILE_FILE.copy_into(folder)

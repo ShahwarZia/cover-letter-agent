@@ -69,12 +69,13 @@ def test_by_default_it_asks_the_ba_with_my_saved_profile(
     for answer in (missing, damaged):
         assert answer.status_code == 409
         assert answer.json() == {
-            "detail": "there is no profile that can be used, save one with "
-            "job-match-mcp"
+            "detail": "there is no profile that can be used, make one from your CV or "
+            "save one with job-match-mcp"
         }
     # Only the terminal says what is wrong.
     assert caplog.messages == [
-        f"{file}: no profile yet, save one with job-match-mcp first",
+        f"{file}: no profile yet, make one from your CV or save one with "
+        "job-match-mcp first",
         f"{file}: radius_km: Input should be less than or equal to 100",
     ]
 
@@ -138,6 +139,7 @@ def test_no_website_may_read_an_answer() -> None:
     [
         ("get", "/setup", []),
         ("get", "/profile", ["409"]),
+        ("put", "/profile", ["500"]),
         ("post", "/profile/cv", ["409"]),
         ("post", "/profile/draft", ["409", "502"]),
         ("get", "/jobs", []),

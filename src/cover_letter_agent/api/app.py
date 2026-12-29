@@ -35,11 +35,13 @@ def create_app(sources: Sources) -> FastAPI:
         # saved runs must stay open.
         async with (
             sources.open_board() as board,
+            sources.open_profile_file() as profile_file,
             sources.open_found_jobs() as found_jobs,
             sources.open_runs(report) as runs,
             open_queue(runs) as queue,
         ):
             app.state.board = SafeBoard(board)
+            app.state.profile_file = profile_file
             app.state.found_jobs = found_jobs
             app.state.desk = Desk(runs, queue)
             yield

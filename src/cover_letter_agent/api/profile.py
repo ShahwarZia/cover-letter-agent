@@ -4,6 +4,7 @@
    model, so you see the text before anybody else does.
 2. ``POST /profile/draft`` sends the text that you still see to the model, and says what
    is new and what is gone. It saves nothing.
+3. You choose. ``PUT /profile`` saves the profile.
 """
 
 import logging
@@ -15,16 +16,23 @@ from typing import Annotated
 
 from fastapi import APIRouter, File, Form, UploadFile
 from job_match_agent.cv import MAX_CV_BYTES, MAX_CV_CHARS, CvError, clean_text, read_cv
-from job_match_agent.profile import Dropped, Profile, ProfileError, extract_profile
+from job_match_agent.profile import (
+    Dropped,
+    Profile,
+    ProfileError,
+    extract_profile,
+    save_profile,
+)
 from pydantic import BaseModel, StringConstraints
 
 from cover_letter_agent.api.errors import (
     CvProblemError,
     NoNameError,
+    NotSavedError,
     Problem,
     ReaderError,
 )
-from cover_letter_agent.api.jobs import MyProfile, MySources
+from cover_letter_agent.api.jobs import MyProfile, MyProfileFile, MySources
 from cover_letter_agent.cv.compare import Entries, gone_entries, new_entries
 from cover_letter_agent.cv.hide import Piece, hide
 from cover_letter_agent.inputs.load import load_saved_profile
@@ -60,6 +68,16 @@ async def get_profile(profile: MyProfile) -> Profile:
     return profile
 
 
+@router.put("", responses={500: {"model": Problem}})
+async def put_profile(profile: Profile, profile_file: MyProfileFile) -> Profile:
+    """Saves the whole profile in place of the old one. It counts at once."""
+    try:
+        save_profile(profile, profile_file, force=True)
+    except ProfileError as exc:
+        raise NotSavedError(str(exc)) from None
+    return profile
+
+
 # No "async": reading a PDF can take seconds. So FastAPI runs this in a thread of its
 # own, and the other requests don't have to wait.
 @router.post("/cv", responses={409: {"model": Problem}})
@@ -77,14 +95,15 @@ def read_my_cv(
 
 
 @router.post("/draft", responses={409: {"model": Problem}, 502: {"model": Problem}})
-async def draft_profile(visible: VisibleText, sources: MySources) -> DraftProfile:
+async def draft_profile(
+    visible: VisibleText, sources: MySources, profile_file: MyProfileFile
+) -> DraftProfile:
     """Lets the model write a profile, and compares it with your saved one.
 
     This takes some seconds. The code drops what the CV doesn't show.
     """
     # Before the model: if your file is damaged, that costs no request.
-    file = sources.profile_file
-    saved = load_saved_profile(file) if file.exists() else None
+    saved = load_saved_profile(profile_file) if profile_file.exists() else None
     text = clean_text(visible.text)
     try:
         found = await extract_profile(sources.pick_reader(), text)

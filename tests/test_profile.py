@@ -25,6 +25,7 @@ from pypdf import PdfWriter
 
 from cover_letter_agent.api.app import create_app
 from cover_letter_agent.api.sources import demo_sources, my_sources
+from cover_letter_agent.demo.files import PROFILE_FILE
 from cover_letter_agent.llm.client import OpenAIChat
 from cover_letter_agent.paths import me_file, profile_file
 
@@ -343,6 +344,78 @@ def test_a_wrong_text_is_not_repeated_in_the_error(
     assert error["msg"].startswith("String should have at ")
     assert "Geheim" not in answer.text
     assert reader.asked == []
+
+
+def _choose(api: TestClient) -> dict[str, object]:
+    """What the page does: takes the new skills and drops the ones that are gone."""
+    answer = _draft(api).json()
+    profile: dict[str, object] = answer["profile"]
+    skills = [*answer["profile"]["skills"], *answer["new"]["skills"]]
+    gone = answer["gone"]["skills"]
+    return profile | {"skills": [skill for skill in skills if skill not in gone]}
+
+
+@pytest.mark.usefixtures("sample_files")
+def test_a_saved_profile_counts_at_once(api: TestClient) -> None:
+    chosen = _choose(api) | {"city": "Kiel"}
+    assert chosen["skills"] == ["Vue 3", "TypeScript", "PostgreSQL", "Git", "Rust"]
+    answer = api.put("/profile", json=chosen)
+    assert (answer.status_code, answer.json()) == (200, chosen)
+    assert json.loads(profile_file().read_bytes()) == chosen
+    assert api.get("/profile").json() == chosen
+    found = api.post("/jobs/search", json={}).json()
+    assert (found["search"]["where"], found["search"]["is_own"]) == ("Kiel", False)
+
+
+def test_the_first_profile_needs_no_folder(api: TestClient) -> None:
+    assert api.get("/setup").json()["profile"] == "missing"
+    assert api.put("/profile", json=_draft(api).json()["profile"]).status_code == 200
+    assert api.get("/setup").json()["profile"] == "ok"
+
+
+@pytest.mark.usefixtures("sample_files")
+def test_a_wrong_profile_replaces_nothing(api: TestClient) -> None:
+    before = profile_file().read_bytes()
+    wrong = json.loads(before) | {"skills": ["Geheim " * 20]}
+    answer = api.put("/profile", json=wrong)
+    assert answer.status_code == 422
+    assert answer.json()["detail"][0]["loc"] == ["body", "skills", 0]
+    assert "Geheim" not in answer.text
+    assert profile_file().read_bytes() == before
+
+
+@pytest.mark.usefixtures("sample_files")
+def test_a_profile_that_cant_be_written_says_so(
+    api: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    """My old one is still fine, so the 409 for a damaged one would be wrong."""
+    profile = api.get("/profile").json()
+    profile_file().unlink()
+    profile_file().mkdir()  # nothing can be written over a folder
+    answer = api.put("/profile", json=profile)
+    assert answer.status_code == 500
+    assert answer.json() == {
+        "detail": "the profile can't be saved, the terminal says why"
+    }
+    [message] = caplog.messages
+    assert message.startswith(f"{profile_file()}: cannot write the file (")
+
+
+@pytest.mark.usefixtures("demo_letters")
+def test_the_demo_saves_into_a_copy() -> None:
+    before = PROFILE_FILE.read_bytes()
+    app = create_app(demo_sources())
+    with local_client(app) as api:
+        assert api.get("/profile").json() == json.loads(before)
+        chosen = _choose(api)
+        assert api.put("/profile", json=chosen).status_code == 200
+        assert api.get("/profile").json() == chosen
+        copy: Path = app.state.profile_file
+        assert json.loads(copy.read_bytes()) == chosen
+    assert not copy.parent.exists()
+    assert PROFILE_FILE.read_bytes() == before
+    with local_client(create_app(demo_sources())) as api:  # the next demo
+        assert api.get("/profile").json() == json.loads(before)
 
 
 @pytest.mark.usefixtures("demo_letters")

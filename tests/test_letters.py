@@ -808,7 +808,8 @@ async def test_the_settings_come_first(
         (me_file, "your me.toml can't be used, the terminal says why"),
         (
             profile_file,
-            "there is no profile that can be used, save one with job-match-mcp",
+            "there is no profile that can be used, make one from your CV or save one "
+            "with job-match-mcp",
         ),
     ],
 )

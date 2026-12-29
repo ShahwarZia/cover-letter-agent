@@ -38,7 +38,7 @@ def signature_file() -> Path:
 
 
 def profile_file() -> Path:
-    """Your profile, saved by job-match-mcp in its own data folder."""
+    """Your profile, in the data folder of job-match-mcp. Both programs can save it."""
     return _data_home() / "job-match-mcp" / "profile.json"
 
 

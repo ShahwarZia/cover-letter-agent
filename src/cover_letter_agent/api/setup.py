@@ -13,7 +13,7 @@ from fastapi import APIRouter
 from job_match_agent.profile import ProfileError
 from pydantic import BaseModel
 
-from cover_letter_agent.api.jobs import MySources
+from cover_letter_agent.api.jobs import MyProfileFile, MySources
 from cover_letter_agent.inputs.load import load_saved_profile
 from cover_letter_agent.inputs.me import MeError, load_me
 from cover_letter_agent.llm.settings import NoSettingsError, SettingsError
@@ -37,14 +37,14 @@ router = APIRouter(prefix="/setup")
 
 
 @router.get("")
-async def get_setup(sources: MySources) -> Setup:
+async def get_setup(sources: MySources, profile_file: MyProfileFile) -> Setup:
     """Looks at the files and the settings anew each time, so a change counts at once.
 
     It doesn't ask the model. So with a wrong key, ``model`` is ``ok`` too.
     """
     return Setup(
         demo=sources.demo,
-        profile=_file_state(sources.profile_file, load_saved_profile),
+        profile=_file_state(profile_file, load_saved_profile),
         me=_file_state(sources.me_file, load_me),
         model=_model_state(sources.check_model),
     )

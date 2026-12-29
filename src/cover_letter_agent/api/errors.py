@@ -84,6 +84,13 @@ class ReaderError(Exception):
     """
 
 
+class NotSavedError(Exception):
+    """The PC can't write the profile, for example because the disk is full.
+
+    Not a ``ProfileError`` either: nothing is wrong with the profile.
+    """
+
+
 def add_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(RequestValidationError)
     async def wrong_value(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -108,8 +115,16 @@ def add_error_handlers(app: FastAPI) -> None:
         # names the field, but never its value.
         logger.warning("%s", exc)
         return _answer(
-            409, "there is no profile that can be used, save one with job-match-mcp"
+            409,
+            "there is no profile that can be used, make one from your CV or save one "
+            "with job-match-mcp",
         )
+
+    @app.exception_handler(NotSavedError)
+    async def not_saved(_: Request, exc: NotSavedError) -> JSONResponse:
+        # The text holds a path, so only the terminal gets it.
+        logger.warning("%s", exc)
+        return _answer(500, "the profile can't be saved, the terminal says why")
 
     @app.exception_handler(NoPlaceError)
     async def no_place(_: Request, exc: NoPlaceError) -> JSONResponse:
