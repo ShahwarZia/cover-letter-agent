@@ -3,7 +3,7 @@ name = "cover-letter-agent"
 version = "0.3.0"
 description = "Drafts cover letters for BA Jobsuche ads from your own facts and exports nothing without your approval"
 readme = "README.md"
-license = "MIT"
+license = "LicenseRef-All-Rights-Reserved"
 authors = [
     { name = "Shahwar Zia", email = "66971502+ShahwarZia@users.noreply.github.com" }
 ]
