@@ -6,11 +6,11 @@ from cover_letter_agent.claims.compare import Comparison, Found
 from cover_letter_agent.claims.edited import Before, main_words
 from cover_letter_agent.claims.names import has_name
 from cover_letter_agent.claims.technologies import shows
-from cover_letter_agent.claims.times import lengths
+from cover_letter_agent.claims.times import dates_with_month, lengths
 from cover_letter_agent.writer.types import Paragraph
 
 # A fact has to show these. So one that is missing can be added.
-_SHOWN_BY_A_FACT = ("technology", "number", "time", "company", "degree")
+_SHOWN_BY_A_FACT = ("technology", "number", "date", "time", "company", "degree")
 
 
 def search_facts(
@@ -93,6 +93,9 @@ class _Search:
         missing = self._missing(paragraph)
         yours = [c for c in missing if c.words not in self._not_yours]
         now = {c.words for c in missing}
+        # The check looks at the month only once it knows the year. So "Juni 2027" can
+        # be missing after a fact has shown the 2027, and that is no new problem.
+        now |= {d for d in dates_with_month(paragraph.text) if d[-4:] in now}
         places = self._places(paragraph)
         text = main_words(paragraph.text)
         fits: list[tuple[int, int, int, list[str]]] = []

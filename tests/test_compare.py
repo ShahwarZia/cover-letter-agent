@@ -123,6 +123,23 @@ INTRO = _paragraph("F5", "Ich habe einen Bachelor.")
             "Dort war ich vier Jahre.",
             '"vier Jahre" doesn\'t follow from any fact of Muster Web or about_me',
         ),
+        # The fact has October 2021 and December 2023, so each part of it is there.
+        (
+            "F1",
+            "Dort war ich von Oktober 2021 bis Dezember 2021.",
+            "Dezember 2021 is not in any fact of Muster Web",
+        ),
+        (
+            "F1",
+            "Dort war ich von 11/2021 bis 12/2023.",
+            "11/2021 is not in any fact of Muster Web",
+        ),
+        # With another year, the year alone is reported.
+        (
+            "F1",
+            "Dort war ich ab Oktober 2020.",
+            "the number 2020 is not in any fact of Muster Web",
+        ),
     ],
 )
 def test_a_false_claim(facts: str, text: str, problem: str) -> None:
@@ -150,6 +167,9 @@ def test_a_false_claim(facts: str, text: str, problem: str) -> None:
         ("F5", "Bei Muster Web habe ich in meiner Bachelorarbeit Python benutzt."),
         ("F3", "Sie arbeiten mit Kubernetes. Das möchte ich gern lernen."),
         ("L1", "Ich spreche sehr gut Englisch."),
+        ("F1", "Dort war ich von Oktober 2021 bis Dezember 2023."),
+        ("F1", "Dort war ich von 10/2021 bis zum 31.12.2023."),
+        ("F1", "Dort war ich von 2021 bis Dez. 2023."),
     ],
 )
 def test_a_true_paragraph(facts: str, text: str) -> None:

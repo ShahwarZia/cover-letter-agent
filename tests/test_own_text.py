@@ -108,7 +108,10 @@ def test_a_false_change(number: int, old: str, new: str, reason: str) -> None:
         ),
         ("2014 habe ich meinen Bachelor in Medieninformatik abgeschlossen.", "F13"),
         ("In einem weiteren eigenen Projekt habe ich mit FastAPI gearbeitet.", "F10"),
-        ("Ich kann ab dem 1. Juni 2027 bei Ihnen anfangen.", "F12"),
+        ("Ich gebe meine Masterarbeit im Mai 2027 ab.", "F12"),
+        ("Ich gebe meine Masterarbeit am 31.05.2027 ab.", "F12"),
+        # F1 names 2024 too, but not this month.
+        ("Mein Studium geht noch bis Mai 2027, seit Mai 2022 arbeite ich.", "F1 F12"),
         ("Insgesamt bringe ich über sieben Jahre Erfahrung mit.", "F1 F7"),
         # No name and no number: nothing to show, and no problem.
         ("Ich arbeite gern im Team und erkläre Dinge verständlich.", ""),
@@ -120,28 +123,53 @@ def test_a_new_paragraph_that_is_true(text: str, facts: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("text", "words", "reason"),
+    ("text", "facts", "words", "reason"),
     [
         (
             "Ich habe auch mit FastAPI gearbeitet.",
+            "",
             "FastAPI",
             '"FastAPI" is only in F10 (own projects)',
         ),
         (
             "Meine Gehaltsvorstellung liegt bei 52.000 Euro im Jahr.",
+            "",
             "52.000",
             '"52.000" is in none of your facts',
         ),
         (
             "Insgesamt bringe ich zehn Jahre Erfahrung als Entwicklerin mit.",
+            "",
             "zehn Jahre",
             '"zehn Jahre" is in none of your facts',
         ),
+        # F12 says "Mai 2027". So I see the right month next to my sentence.
+        (
+            "Ich kann ab dem 1. Juni 2027 bei Ihnen anfangen.",
+            "F12",
+            "Juni 2027",
+            '"Juni 2027" is in none of your facts',
+        ),
+        (
+            "Ich kann ab dem 01.06.2027 bei Ihnen anfangen.",
+            "F12",
+            "06.2027",
+            '"06.2027" is in none of your facts',
+        ),
+        # Without the year, one hint is enough.
+        (
+            "Ich kann ab 03/2028 bei Ihnen anfangen.",
+            "",
+            "2028",
+            '"2028" is in none of your facts',
+        ),
     ],
 )
-def test_a_new_paragraph_that_no_fact_shows(text: str, words: str, reason: str) -> None:
-    facts, claims = _check([*TEXTS, text])
-    assert facts == [""]
+def test_a_new_paragraph_that_no_fact_shows(
+    text: str, facts: str, words: str, reason: str
+) -> None:
+    found, claims = _check([*TEXTS, text])
+    assert found == [facts]
     assert claims == [Claim(paragraph=5, words=words, reason=reason, typed=True)]
 
 

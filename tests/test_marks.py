@@ -75,6 +75,22 @@ def test_what_i_have_said_gets_no_mark(sentence: str) -> None:
             "Ich habe acht Jahre lang Python benutzt.",
             {"acht Jahre": '"acht Jahre" doesn\'t follow from your answers'},
         ),
+        # Each number stands in the CV, but not together.
+        (
+            "Ich war von März 2021 bis Juni 2021 dort.",
+            {"Juni 2021": "Juni 2021 is not in your answers"},
+        ),
+        (
+            "Ich war von 04/2021 bis 06/2026 dort.",
+            {"04/2021": "04/2021 is not in your answers"},
+        ),
+        (
+            "Ich war von Juni 2021 bis März 2026 dort.",
+            {
+                "Juni 2021": "Juni 2021 is not in your answers",
+                "März 2026": "März 2026 is not in your answers",
+            },
+        ),
     ],
 )
 def test_what_the_model_has_added_gets_a_mark(
@@ -89,6 +105,30 @@ def test_a_length_of_time_in_small_letters(typed: str) -> None:
     assert _marks("Ich habe fünf Jahre Erfahrung.", None, said) == []
     [(words, _)] = _marks("Ich habe sieben Jahre Erfahrung.", None, said)
     assert words == "sieben Jahre"
+
+
+@pytest.mark.parametrize(
+    ("typed", "month"),
+    [
+        ("im mai 2024", "Mai"),
+        ("in may 2024", "Mai"),
+        ("March 2024", "März"),
+        ("since june 2024", "Juni"),
+        ("oct 2024", "Oktober"),
+        ("in dec. 2024", "Dezember"),
+    ],
+)
+def test_a_month_in_german_or_english(typed: str, month: str) -> None:
+    said = (f"built it {typed}",)
+    assert _marks(f"Im {month} 2024 habe ich es gebaut.", None, said) == []
+    [(words, _)] = _marks("Im August 2024 habe ich es gebaut.", None, said)
+    assert words == "August 2024"
+
+
+@pytest.mark.parametrize("time", ["01.10.2018 - 31.03.2020", "Oct 2018 - March 2020"])
+def test_the_months_of_a_cv(time: str) -> None:
+    station = JOB.model_copy(update={"time": time})
+    assert _marks("Von Oktober 2018 bis März 2020 war ich dort.", station) == []
 
 
 def test_what_i_did_with_others() -> None:

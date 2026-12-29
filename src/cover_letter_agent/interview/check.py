@@ -29,6 +29,11 @@ _COUNTS = {
 }
 _COUNT = re.compile(rf"(?i)\b({'|'.join(_COUNTS)})\b")
 _ENGLISH_LENGTH = re.compile(r"(?i)\b(\d+)[ -](year|month)s?\b")
+# The other months begin with the same three letters in both languages.
+_ENGLISH_MONTHS = {"mar": "März", "may": "Mai", "oct": "Oktober", "dec": "Dezember"}
+_ENGLISH_MONTH = re.compile(
+    r"(?i)\b(mar(?:ch)?|may|oct(?:ober)?|dec(?:ember)?)\b\.?(?= (?:19|20)\d\d)"
+)
 _SHORT_DEGREES = {
     "Bachelor": re.compile(r"\bB\. ?(?:Sc|A|Eng|Ed)\b\.?|\b(?:BSc|BEng)\b"),
     "Master": re.compile(r"\bM\. ?(?:Sc|A|Eng|Ed)\b\.?|\b(?:MSc|MEng)\b"),
@@ -72,7 +77,7 @@ def find_marks(
 def _mark(found: Found) -> Mark | None:
     """With a reason of its own: those of the letters name facts that nobody knows."""
     match found.kind:
-        case "technology" | "number" | "degree":
+        case "technology" | "number" | "date" | "degree":
             reason = f"{found.words} is not in your answers"
         case "time":
             reason = f'"{found.words}" doesn\'t follow from your answers'
@@ -96,6 +101,9 @@ def in_german(text: str) -> str:
     digits = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", ".", digits)
     for name, short in _SHORT_DEGREES.items():
         digits = short.sub(name, digits)
+    digits = _ENGLISH_MONTH.sub(
+        lambda found: _ENGLISH_MONTHS[found[1][:3].lower()], digits
+    )
     digits = _DEGREE.sub(lambda found: found.group().capitalize(), digits)
     # You type "5 jahre", and the check knows only "5 Jahre".
     digits = re.sub(r"\bjahr(?=e?n?\b)", "Jahr", digits)
