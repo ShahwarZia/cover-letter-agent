@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from cover_letter_agent.export.pdf import ExportError
 from cover_letter_agent.inputs.job import JobBoardError, JobError, JobGoneError
+from cover_letter_agent.inputs.load import NoProfileError
 from cover_letter_agent.inputs.me import MeError
 from cover_letter_agent.llm.client import ServiceError
 from cover_letter_agent.llm.settings import SettingsError
@@ -79,8 +80,7 @@ class NoNameError(Exception):
 class ReaderError(Exception):
     """The model has read the CV, but its answer gives no profile.
 
-    Not a ``ProfileError``: that one means your saved profile, so it would tell you to
-    save another one.
+    Not a ``ProfileError``: that one says that your saved profile is damaged.
     """
 
 
@@ -109,10 +109,17 @@ def add_error_handlers(app: FastAPI) -> None:
         logger.warning("%s", exc)
         return _answer(502, "the model gave no usable answer, the terminal says why")
 
+    # Only the terminal says which file it is and what is wrong in it. The next two
+    # errors name the field, but never its value.
     @app.exception_handler(ProfileError)
-    async def no_profile(_: Request, exc: ProfileError) -> JSONResponse:
-        # Only the terminal says which file it is and what is wrong in it. The error
-        # names the field, but never its value.
+    async def damaged_profile(_: Request, exc: ProfileError) -> JSONResponse:
+        # A new one from your CV is no way out: it is compared with this file first. So
+        # nothing replaces what you have written into it by hand.
+        logger.warning("%s", exc)
+        return _answer(409, "your saved profile is damaged, the terminal says why")
+
+    @app.exception_handler(NoProfileError)
+    async def no_profile(_: Request, exc: NoProfileError) -> JSONResponse:
         logger.warning("%s", exc)
         return _answer(
             409,

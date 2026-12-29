@@ -289,7 +289,7 @@ def test_a_damaged_profile_costs_no_request(
     profile_file().write_text("broken")
     answer = _draft(api)
     assert answer.status_code == 409
-    assert answer.json()["detail"].startswith("there is no profile that can be used")
+    assert answer.json()["detail"].startswith("your saved profile is damaged")
     assert reader.asked == []
 
 

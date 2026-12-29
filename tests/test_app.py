@@ -66,12 +66,14 @@ def test_by_default_it_asks_the_ba_with_my_saved_profile(
         file.write_bytes(saved.replace(b'"radius_km": 25', b'"radius_km": 250'))
         damaged = search()
 
-    for answer in (missing, damaged):
-        assert answer.status_code == 409
-        assert answer.json() == {
-            "detail": "there is no profile that can be used, make one from your CV or "
-            "save one with job-match-mcp"
-        }
+    assert (missing.status_code, damaged.status_code) == (409, 409)
+    assert missing.json() == {
+        "detail": "there is no profile that can be used, make one from your CV or save "
+        "one with job-match-mcp"
+    }
+    assert damaged.json() == {
+        "detail": "your saved profile is damaged, the terminal says why"
+    }
     # Only the terminal says what is wrong.
     assert caplog.messages == [
         f"{file}: no profile yet, make one from your CV or save one with "
