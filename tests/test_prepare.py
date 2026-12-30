@@ -352,6 +352,26 @@ async def test_a_new_line_opens_a_topic_again(file: Path) -> None:
     assert "- Chat" not in asked
 
 
+async def test_a_line_with_another_full_stop_is_not_asked_about_again(
+    file: Path,
+) -> None:
+    before = await _prepare(file, _reader(["Wofür?"]), Career(stations=(KALENDER,)))
+    _finish(file, _topic(before, KALENDER.title))
+    lines = tuple(f"{line}." for line in KALENDER.lines)
+    same = KALENDER.model_copy(update={"lines": lines})
+    reader = _reader()
+    await _prepare(file, reader, Career(stations=(same,)))
+    assert reader.asked == []
+
+    # Another number is another line.
+    more = same.model_copy(update={"lines": (*lines, "Kalender für 4 Praxen")})
+    await _prepare(file, reader, Career(stations=(more,)))
+    [asked] = reader.asked
+    assert "- Kalender für 4 Praxen" in asked
+    assert "- Kalender für 40 Praxen" not in asked
+    assert "- PDF-Import" not in asked
+
+
 async def test_a_new_skill_opens_the_skills_again(file: Path) -> None:
     before = await _prepare(file, _reader(), skills=["Docker", "Linux"])
     _finish(file, before.topics[-1])

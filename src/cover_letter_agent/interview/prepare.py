@@ -10,11 +10,11 @@ from pathlib import Path
 from typing import NamedTuple
 
 from job_match_agent.llm.chat import ChatModel
-from job_match_agent.text import normalize
 
 from cover_letter_agent.claims.technologies import shows
 from cover_letter_agent.inputs.me import Facts
 from cover_letter_agent.interview.career import Career, Station, same_station
+from cover_letter_agent.interview.lines import LineText, lines_key
 from cover_letter_agent.interview.questions import (
     ask_questions,
     facts_of,
@@ -90,21 +90,17 @@ def _open_parts(career: Career, old: Interview) -> dict[Station, Station]:
     parts: dict[Station, Station] = {}
     for station in career.stations:
         topic = topics.get(station)
-        before = _lines(topic.station) if topic and topic.station else None
-        if before == _lines(station):
+        before = topic.station.lines if topic and topic.station else None
+        if before is not None and lines_key(before) == lines_key(station.lines):
             continue
         if topic is None or before is None or not topic.is_begun:
             parts[station] = station
             continue
-        new = tuple(line for line in station.lines if normalize(line) not in before)
+        known = LineText("\n".join(before))
+        new = tuple(line for line in station.lines if not known.has(line))
         if new:
             parts[station] = station.model_copy(update={"lines": new})
     return parts
-
-
-def _lines(station: Station) -> str:
-    """As one text, because a model divides the same text in another way."""
-    return normalize(" ".join(station.lines))
 
 
 def _topics_of(career: Career, old: Interview) -> dict[Station, Topic]:

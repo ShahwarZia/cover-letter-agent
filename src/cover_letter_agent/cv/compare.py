@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from cover_letter_agent.cv.career import shows
 from cover_letter_agent.interview.career import Career, Station, same_station
+from cover_letter_agent.interview.lines import lines_key
 
 
 class Entries(BaseModel):
@@ -121,9 +122,8 @@ def _job(role: Role) -> Hashable:
 
 
 def _station(station: Station) -> Hashable:
-    # The lines as one text, because a model divides the same text in another way.
-    values = (station.title, station.place, station.time, " ".join(station.lines))
-    return station.kind, *map(normalize, values)
+    values = (station.title, station.place, station.time)
+    return station.kind, *map(normalize, values), lines_key(station.lines)
 
 
 def _language(entry: Language) -> Hashable:
