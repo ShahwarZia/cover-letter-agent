@@ -5,6 +5,7 @@ So you choose only what has changed, and what you have written yourself stays.
 
 from collections.abc import Callable, Hashable, Sequence
 
+from job_match_agent.language import LANGUAGES
 from job_match_agent.profile import CvText, Language, Profile, Role
 from job_match_agent.text import normalize
 from pydantic import BaseModel
@@ -12,6 +13,15 @@ from pydantic import BaseModel
 from cover_letter_agent.cv.career import shows
 from cover_letter_agent.interview.career import Career, Station, same_station
 from cover_letter_agent.interview.lines import lines_key
+
+# By each name of a language: all of its names. language_from_name() only looks for a
+# part of the name: "Deutsche Gebärdensprache" would be German too, and get lost.
+_LANGUAGE_NAMES = {
+    name: names
+    for forms in LANGUAGES
+    for names in [tuple(map(normalize, (*forms.german, *forms.english)))]
+    for name in names
+}
 
 
 class Entries(BaseModel):
@@ -22,6 +32,28 @@ class Entries(BaseModel):
     roles: tuple[Role, ...] = ()
     education: tuple[str, ...] = ()
     languages: tuple[Language, ...] = ()
+
+
+def with_my_names(saved: Profile, new: Profile) -> Profile:
+    """The new profile, but each language has the name that you use already.
+
+    A German CV says "Deutsch", and your profile can say "German".
+    """
+
+    def my_name(name: str) -> str:
+        same = [
+            entry.language
+            for entry in saved.languages
+            if _names(entry.language) == _names(name)
+        ]
+        # Your profile can have both names, from the time before this function.
+        return name if name in same or not same else same[0]
+
+    languages = tuple(
+        entry.model_copy(update={"language": my_name(entry.language)})
+        for entry in new.languages
+    )
+    return new.model_copy(update={"languages": languages})
 
 
 def new_entries(saved: Profile, new: Profile) -> Entries:
@@ -56,7 +88,7 @@ def gone_entries(saved: Profile, new: Profile, cv_text: str) -> Entries:
         return cv.contains(role.title) and years <= cv.years
 
     def shows_language(entry: Language) -> bool:
-        return cv.contains(entry.language) and (
+        return any(map(cv.contains, _names(entry.language))) and (
             entry.level is None or cv.contains(entry.level)
         )
 
@@ -128,3 +160,10 @@ def _station(station: Station) -> Hashable:
 
 def _language(entry: Language) -> Hashable:
     return normalize(entry.language), normalize(entry.level or "")
+
+
+def _names(language: str) -> tuple[str, ...]:
+    """All names of this language that the app knows, the same ones for "Deutsch" and
+    "German"."""
+    name = normalize(language)
+    return _LANGUAGE_NAMES.get(name, (name,))

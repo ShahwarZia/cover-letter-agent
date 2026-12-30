@@ -193,6 +193,15 @@ def test_my_saved_profile_stays_and_i_see_what_has_changed(
         assert "Mara" not in asked  # it gets nothing else about me
 
 
+@pytest.mark.usefixtures("sample_files")
+def test_a_language_with_its_english_name_is_not_new(api: TestClient) -> None:
+    saved = json.loads(profile_file().read_bytes())
+    saved["languages"] = [{"language": "English", "level": "C2"}]
+    profile_file().write_text(json.dumps(saved), "utf-8")
+    answer = _draft(api).json()  # its CV says "Englisch: C2"
+    assert answer["new"]["languages"] == answer["gone"]["languages"] == []
+
+
 def test_without_a_saved_profile_i_start_with_the_new_one(
     api: TestClient, reader: FakeReader
 ) -> None:
