@@ -140,6 +140,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - With a saved profile, the draft gives me this one without a change, and `new` and `gone` say what differs. So what I have written myself stays. Without one, I start with the new profile, and both are empty.
 - The model sometimes forgets an entry. So something is `gone` only if the CV doesn't show it either.
 - The exception is an old form: the same job with another end, or the same language with another level. It is `gone` although the CV can still have all its words.
+- "Deutsch" and "German" are the same language. A new one gets the name that my profile has already (`with_my_names`). Only exact names count, from `LANGUAGES` in job-match-agent. `language_from_name()` would take "Deutsche Gebärdensprache" for German too, and I would never see it as new.
 - Search terms are never `gone`, because the model invents them, and other ones each time.
 - The city of the model is never used. Mine is hidden, so it would be the one of an employer. A first profile takes it from `me.toml`.
 - The draft reads my saved profile before it asks the model. So a damaged one costs no request. It has its own 409, and the app never ignores it. Otherwise a save would replace what I have written by hand.
@@ -151,6 +152,15 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - The model may only copy (`cv/career.md`). The code drops each value that doesn't stand in the CV, and a station without a title.
 - `new` and `gone` follow the rules of the profile. The same job with another end or other lines is `new`, and its old form is `gone`.
 - `time` stays as it stands in the CV. `interview/times.py` reads it.
+
+### When two lines are the same
+- A line of a station often looks a little different in the CV: a PDF breaks a word at the end of a line, and the model joins two points or adds a full stop. So `interview/lines.py` compares only letters and digits. The check of the CV, `new_stations` and the topics of the interview all use it. A title, a place and a time stay strict.
+- These signs count too, because they change what a line says:
+  - the sign between two digits: "3,5" is not "35". Only the kind of dash and the spaces around the sign don't matter.
+  - `+`, `#`, `%`, `€` and a few more: "C#" is not "C++".
+- A line never starts or ends inside a number: "200 Kunden" is not found in "1.200 Kunden".
+- If the code isn't sure, it is another line. I see it under `left_out`, but nobody would show me a wrong number. `tests/test_lines.py` has lines that must be found and lines that must not. Add both kinds.
+- Word writes the bullet of a sub-point as the letter "o". So the check looks into the CV with and without these.
 
 ## The interview
 - It asks me about my career, topic by topic, and turns my answers into facts for `me.toml`:
@@ -403,8 +413,9 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `found_jobs.py`: `FoundJobs`, which saves the jobs of the last search and what is known about them, and `JobList`, the answer for the web app. `UsedSearch` is the search that was really used, for the search fields of the web app.
 - `cv/hide.py`: `hide`, which suggests what to hide in a CV, and `Piece`
 - `cv/career.md` and `cv/career.py`: the rules for the model that reads my career, and `extract_career`, which drops what the CV doesn't show
-- `cv/compare.py`: `new_entries` and `gone_entries`, which compare the profile of a new CV with my saved one, `new_stations` and `gone_stations`, which do the same for the career, and `Entries`
+- `cv/compare.py`: `new_entries` and `gone_entries`, which compare the profile of a new CV with my saved one, `new_stations` and `gone_stations`, which do the same for the career, `with_my_names`, which gives a language the name from my profile, and `Entries`
 - `interview/career.py`: `Station` and `Career`, and `load_career` and `save_career`
+- `interview/lines.py`: `LineText`, which finds a line in a text despite small differences, and `lines_key`, which is equal for the same lines
 - `interview/times.py`: `read_time`, which reads the time of a station, and `gaps`
 - `interview/topics.py`: what `interview.json` holds: `Interview`, `Topic`, `Question`, `Gap`, `Sentence` and `Mark`
 - `interview/prepare.py`: `prepare`, which makes the topics, or only adds what is new
@@ -450,5 +461,5 @@ Everything else:
 - `tests/ba.py`: for the tests of the API. `FakeBA` is a fake job board. `local_client` asks the API as `localhost`, because a plain `TestClient` calls it `testserver` and gets a 400.
 - `tests/test_cli.py`: the commands. Fakes replace `JobsucheClient` and the service with the model, so no test needs the network. One test starts the real `cover-letter serve`. It has no profile there, so it asks no job board.
 - `tests/test_smoke.py`: the imports, and a LangGraph run that pauses and resumes from a saved file
-- `tests/test_graph.py`: the steps and their order. The other tests are named after the module they test. `tests/test_compare.py` is about `claims/compare.py`, and `tests/test_cv_compare.py` about `cv/compare.py`. `tests/test_times.py` and `tests/test_sentences.py` are about `claims/`. Those of `interview/` are `test_station_times.py`, `test_interview_sentences.py` and `test_marks.py` (`check.py`), and `test_interview.py` is about the routes. `test_facts.py` is about the routes for my facts, and `test_letters.py` has the letters whose fact I change or delete.
+- `tests/test_graph.py`: the steps and their order. The other tests are named after the module they test. `tests/test_compare.py` is about `claims/compare.py`, and `tests/test_cv_compare.py` about `cv/compare.py`. `tests/test_times.py` and `tests/test_sentences.py` are about `claims/`. Those of `interview/` are `test_lines.py`, `test_station_times.py`, `test_interview_sentences.py` and `test_marks.py` (`check.py`), and `test_interview.py` is about the routes. `test_facts.py` is about the routes for my facts, and `test_letters.py` has the letters whose fact I change or delete.
 - `.github/workflows/ci.yml`: one job, `checks`, on every push and pull request

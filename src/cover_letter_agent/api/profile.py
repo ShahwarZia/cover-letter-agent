@@ -40,6 +40,7 @@ from cover_letter_agent.cv.compare import (
     gone_stations,
     new_entries,
     new_stations,
+    with_my_names,
 )
 from cover_letter_agent.cv.hide import Piece, hide
 from cover_letter_agent.files import NotSavedError
@@ -142,10 +143,11 @@ async def draft_profile(
         return DraftProfile(
             profile=new, new=Entries(), gone=Entries(), left_out=left_out, career=career
         )
+    new = with_my_names(saved, found.profile)
     return DraftProfile(
         profile=saved,
-        new=new_entries(saved, found.profile),
-        gone=gone_entries(saved, found.profile, text),
+        new=new_entries(saved, new),
+        gone=gone_entries(saved, new, text),
         left_out=left_out,
         career=career,
     )

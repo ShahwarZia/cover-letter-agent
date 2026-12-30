@@ -25,10 +25,13 @@ from cover_letter_agent.interview.career import (
     Station,
     StationKind,
 )
+from cover_letter_agent.interview.lines import LineText
 from cover_letter_agent.llm.ask import ask, list_schema, object_schema
 
 RULES = Path(__file__).parent / "career.md"  # the demo knows this request by them
-_BULLET = re.compile(r"^[-–—•·▪▫●○◦‣*\s]+")  # in front of a line
+# In front of a line. Word writes the bullet of a sub-point as the letter "o".
+_BULLET = re.compile(r"^(?:[-–—•·▪▫●○◦‣*\s]|o\s)+")
+_LETTER_BULLET = re.compile(r"^\s*o\s", re.MULTILINE)
 _CONTACT_MARKS = ("@", "://", "www.")  # the same as in the profile
 
 
@@ -97,6 +100,9 @@ class _Check:
 
     def __init__(self, cv_text: str) -> None:
         self._cv = CvText(_plain(cv_text))
+        # Also without the "o" bullets: the model can copy them, or join the points.
+        texts = (cv_text, _LETTER_BULLET.sub("", cv_text))
+        self._line_texts = [*map(LineText, texts)]
         self._dropped: list[Dropped] = []
 
     def career(self, drafts: Sequence[_DraftStation]) -> FoundCareer:
@@ -140,11 +146,17 @@ class _Check:
             self._drop(field, None, "looks like contact details")
         elif len(value) > max_chars:
             self._drop(field, None, f"longer than {max_chars} characters")
-        elif not self._cv.contains(_plain(value)):
+        elif not self._shows(field, value):
             self._drop(field, value, "not in the CV")
         else:
             return value
         return ""
+
+    def _shows(self, field: str, value: str) -> bool:
+        """A line may look a little different. A title, a place and a time may not."""
+        if field == "lines":
+            return any(text.has(value) for text in self._line_texts)
+        return self._cv.contains(_plain(value))
 
     def _drop(self, field: str, value: str | None, reason: str) -> None:
         self._dropped.append(Dropped(field=field, value=value, reason=reason))

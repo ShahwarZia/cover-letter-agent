@@ -3,7 +3,12 @@
 import pytest
 from job_match_agent.profile import Language, Profile, Role
 
-from cover_letter_agent.cv.compare import Entries, gone_entries, new_entries
+from cover_letter_agent.cv.compare import (
+    Entries,
+    gone_entries,
+    new_entries,
+    with_my_names,
+)
 from cover_letter_agent.inputs.load import load_sample
 
 SAVED = load_sample().profile
@@ -102,3 +107,56 @@ def test_a_level_that_the_model_has_forgotten_replaces_nothing() -> None:
     without = Language(language="Englisch", level=None)
     saved, found = _with(languages=(ENGLISH,)), _with(languages=(without,))
     assert gone_entries(saved, found, "Englisch: B2") == Entries()
+
+
+type _Languages = list[tuple[str, str | None]]
+
+
+def _speaks(*languages: tuple[str, str | None]) -> Profile:
+    return _with(
+        languages=tuple(
+            Language(language=name, level=level) for name, level in languages
+        )
+    )
+
+
+def _pairs(entries: Entries) -> _Languages:
+    return [(entry.language, entry.level) for entry in entries.languages]
+
+
+@pytest.mark.parametrize(
+    ("found", "cv", "new", "gone"),
+    [
+        ([("Deutsch", "B2")], "Deutsch: B2", [], []),
+        # Another level, with the name that I use.
+        ([("Deutsch", "C1")], "Deutsch: C1", [("German", "C1")], [("German", "B2")]),
+        # The model has forgotten the level, or all of it.
+        ([("Deutsch", None)], "Deutsch: B2", [("German", None)], []),
+        ([], "Deutsch: B2", [], []),
+        ([], "Englisch: B2", [], [("German", "B2")]),
+        # A language of its own, although "Deutsch" is in its name.
+        (
+            [("Deutsche Gebärdensprache", "B2")],
+            "Deutsche Gebärdensprache: B2",
+            [("Deutsche Gebärdensprache", "B2")],
+            [("German", "B2")],
+        ),
+        # The app doesn't know this one.
+        ([("Urdu", None)], "Urdu, German B2", [("Urdu", None)], []),
+    ],
+)
+def test_german_and_deutsch_are_the_same_language(
+    found: _Languages, cv: str, new: _Languages, gone: _Languages
+) -> None:
+    saved = _speaks(("German", "B2"))
+    profile = with_my_names(saved, _speaks(*found))
+    assert _pairs(new_entries(saved, profile)) == new
+    assert _pairs(gone_entries(saved, profile, cv)) == gone
+
+
+def test_a_profile_with_both_names_keeps_them() -> None:
+    """I have taken over "Deutsch" when the app still took it for another language."""
+    saved = _speaks(("German", "B2"), ("Deutsch", "B2"))
+    profile = with_my_names(saved, _speaks(("Deutsch", "B2")))
+    assert _pairs(new_entries(saved, profile)) == []
+    assert _pairs(gone_entries(saved, profile, "Deutsch: B2")) == []

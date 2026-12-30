@@ -90,6 +90,52 @@ async def test_what_the_cv_doesnt_show_is_dropped() -> None:
 
 
 @pytest.mark.anyio
+async def test_only_a_line_may_look_a_little_different() -> None:
+    title = _draft(KALENDER, title="Software-Entwicklerin")
+    changed = _draft(
+        KALENDER,
+        place="Muster Praxis-Software GmbH",
+        time="03/2021 06/2026",
+        lines=["Kalender für Praxen, PDF-Import mit Python."],
+    )
+    stations, dropped = await _extract(title, changed)
+    assert stations == [
+        Station(
+            kind="work",
+            title="Softwareentwicklerin",
+            lines=("Kalender für Praxen, PDF-Import mit Python.",),
+        )
+    ]
+    assert dropped == [
+        'dropped title "Software-Entwicklerin": not in the CV',
+        'dropped place "Muster Praxis-Software GmbH": not in the CV',
+        'dropped time "03/2021 06/2026": not in the CV',
+    ]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("line", "kept"),
+    [
+        ("Teamleitung: Einarbeitung, Code-Reviews", None),
+        ("Teamleitung: o Einarbeitung o Code-Reviews", None),
+        ("o Einarbeitung", "Einarbeitung"),
+        ("- o Code-Reviews.", "Code-Reviews."),
+    ],
+)
+async def test_word_writes_a_bullet_as_the_letter_o(
+    line: str, kept: str | None
+) -> None:
+    """The model leaves it out, or it copies it."""
+    reader = FakeReader()
+    reader.career = {"stations": [_draft(APP, lines=[line])]}
+    cv = "RezeptRechner\n• Teamleitung:\no   Einarbeitung\no\tCode-Reviews"
+    career, dropped = await extract_career(reader, cv)
+    assert career.stations[0].lines == (kept or line,)
+    assert dropped == ()
+
+
+@pytest.mark.anyio
 async def test_a_career_has_limits() -> None:
     words = CV.split()
     names = [" ".join(words[:end]) for end in range(1, 10)]
@@ -144,9 +190,16 @@ def test_a_job_in_another_form_replaces_the_old_one(fields: dict[str, object]) -
     assert gone_stations(saved, found, CV) == (old,)
 
 
-def test_the_same_career_has_nothing_new() -> None:
-    # The model has divided the same text in another way.
-    same = _changed(KALENDER, lines=("Kalender für Praxen PDF-Import mit  python",))
+@pytest.mark.parametrize(
+    "lines",
+    [
+        # The model has divided the same text in another way.
+        ("Kalender für Praxen PDF-Import mit  python",),
+        ("Kalender für Praxen.", "PDF-Im-port mit Python."),
+    ],
+)
+def test_the_same_career_has_nothing_new(lines: tuple[str, ...]) -> None:
+    same = _changed(KALENDER, lines=lines)
     saved, found = _career(KALENDER), _career(same)
     assert new_stations(saved, found) == gone_stations(saved, found, CV) == ()
 
