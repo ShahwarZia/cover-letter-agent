@@ -104,6 +104,13 @@ def test_contact_details_are_found_however_they_are_written(
     assert CONTACT.found_in(text) == fields
 
 
+def test_a_city_without_its_postal_code_is_no_contact_detail() -> None:
+    contact = CONTACT.model_copy(update={"city": "Berlin"})
+    text = "Ich habe bei der Muster Web GmbH in Berlin gearbeitet."
+    assert contact.found_in(text) == []
+    assert contact.found_in(f"{text} Ich wohne im Musterweg 1, Berlin.") == ["street"]
+
+
 def test_a_phone_without_a_number_is_not_in_every_text() -> None:
     contact = CONTACT.model_copy(update={"phone": "auf Anfrage"})
     assert contact.found_in("Seit 2022 baue ich Webanwendungen.") == []

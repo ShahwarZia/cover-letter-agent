@@ -13,7 +13,7 @@ This repo is the Python part: the agent, its checks and an API. The web app is i
 You need [uv](https://docs.astral.sh/uv/) and Git. The demo has a fictional person, six fictional jobs and recorded letters. It needs no key, asks no model and touches none of your files.
 
 ```
-uvx --python 3.14 --from git+https://github.com/ShahwarZia/cover-letter-agent@v0.5.1 cover-letter serve --demo
+uvx --python 3.14 --from git+https://github.com/ShahwarZia/cover-letter-agent@v0.5.2 cover-letter serve --demo
 ```
 
 Then open http://127.0.0.1:8000/docs. For the whole app in the browser, start the [demo of the web app](https://github.com/ShahwarZia/job-application-assistant#try-it) instead.
@@ -62,7 +62,7 @@ The [web app](https://github.com/ShahwarZia/job-application-assistant#try-it) le
 After the first three steps, the letters also work in the terminal, with `cover-letter draft REF`, `list`, `show`, `edit`, `send-back` and `approve`. Start them in the folder with your `.env`. This command writes a test letter for a fictional job, without a key:
 
 ```
-uvx --python 3.14 --from git+https://github.com/ShahwarZia/cover-letter-agent@v0.5.1 cover-letter draft --sample
+uvx --python 3.14 --from git+https://github.com/ShahwarZia/cover-letter-agent@v0.5.2 cover-letter draft --sample
 ```
 
 ## Key decisions and trade-offs

@@ -58,14 +58,22 @@ class Contact(_Table):
     phone: ContactText
 
     def found_in(self, text: str) -> list[str]:
-        """The fields whose value is in ``text``. Their names, never the values."""
+        """The fields whose value is in ``text``. Their names, never the values.
+
+        A city counts only with its postal code. Without it, "bei der Muster GmbH in
+        Berlin" would look like your address.
+        """
         plain = normalize(text)
         return [
             field
             for field, value in self.model_dump().items()
-            if phrase_pattern(value).search(plain)
+            if (phrase_pattern(value).search(plain) and _is_private(field, value))
             or (field == "phone" and _same_number(value, text))
         ]
+
+
+def _is_private(field: str, value: str) -> bool:
+    return field != "city" or any(sign.isdigit() for sign in value)
 
 
 def _same_number(phone: str, text: str) -> bool:

@@ -367,6 +367,7 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - My signature goes only to the export, which reads the file itself. So it reaches the web app only inside the exported PDF and its pictures. No run saves it, and `.gitignore` keeps it out of git.
 - For a letter, the model never gets my skills, because a letter may only claim what a fact shows. It also never gets my contact details or the rest of my profile (city, roles, education, search terms).
 - `send-back` refuses a letter or a comment that holds my contact details, because both would go to the model. The interview refuses such an answer, and also such a sentence, and `/facts` refuses such a fact, because each letter sends my facts to the model.
+- My city counts as a contact detail only with its postal code (`Contact.found_in`). Without it, "bei der GmbH in Kiel" would be refused. So if `me.toml` has only the city, "24143 Kiel" isn't found either.
 - What I type in the interview is only in `interview.json` on my PC, and an approval deletes it for this topic. The answers of a skipped topic stay.
 - `LetterRequest` is all that a writer gets. `tests/test_runs.py` compares it as a whole, so a new field fails there until the test names it too.
 - Never put a real CV, profile, letter, signature or contact details into the repo.

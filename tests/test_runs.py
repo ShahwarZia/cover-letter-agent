@@ -836,6 +836,22 @@ async def test_contact_details_are_never_sent_back(
     assert writer.requests == []
 
 
+async def test_an_old_city_without_its_postal_code_stops_no_send_back(
+    db: Path, letters: Path
+) -> None:
+    old = SAMPLE.me.contact.model_copy(update={"city": "Berlin"})
+    me = SAMPLE.me.model_copy(update={"contact": old})
+    async with _open_runs(db, letters, FakeWriter()) as runs:
+        letter = await runs.start(SAMPLE.model_copy(update={"me": me}))
+        edit = Decision(action="edit", text="Ich habe in Berlin gearbeitet.")
+        letter = await runs.decide(letter.run_id, edit)
+
+    writer = RecordingWriter()
+    async with _open_runs(db, letters, writer, _my_new_files) as runs:
+        await runs.decide(letter.run_id, SEND_BACK)
+    assert writer.requests
+
+
 async def test_a_retry_uses_the_files_that_the_failed_decision_loaded(
     db: Path, letters: Path
 ) -> None:
