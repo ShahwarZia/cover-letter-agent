@@ -451,6 +451,14 @@ Status: the workflow runs from draft to export on the command line, with a real 
 - `cli.py`: runs the commands and turns errors into exit codes
 
 Everything else:
+- `README.md` and `docs/`: what a recruiter sees first, with four diagrams (SVG, changed by hand) and a picture of the review. The text in the diagrams, their `aria-label` and the alternative texts in the README belong to it, so all of them must stay true:
+  - A new version: change the tag in both `uvx` commands.
+  - A change in what the model or the job board gets, or in what is refused: `parts.svg` and "What leaves your PC".
+  - A change in `cv/hide.py`: `cv.svg`. In the interview: `interview.svg`. In the steps or the check: `letter.svg`, "How a letter is written" and "Known limits".
+  - Never write that the code checks "every claim" or that contact details "never" leave the PC. The check misses some false sentences, and what I overlook in my CV goes to the model.
+  - The start commands of the web app stand only in its own README, under "Try it". The links here go to `#try-it`, so that heading keeps its name.
+  - A diagram must be readable at 850 px, in the light and in the dark mode of GitHub.
+  - `docs/review.png` shows only the fictional person.
 - `.env.example`: the settings for the model, without a key
 - `scripts/record_demo.py`: starts `demo/record.py`, with the command in its docstring. Only I start it.
 - `tests/conftest.py`: the `anyio_backend` fixture (asyncio), and an autouse fixture for every test. It sets `XDG_DATA_HOME` to `tmp_path`, starts the test in `tmp_path` and removes all `LLM_...` variables, so no test touches my real files or my `.env`. `sample_files` puts the fictional files and settings there, for the tests that start a letter over the API. `demo_letters` gives the demo short letters of its own, so only one test depends on what a model has written.
